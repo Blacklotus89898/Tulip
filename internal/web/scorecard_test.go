@@ -17,7 +17,7 @@ func TestScorecardPageIsReadOnlyAndCached(t *testing.T) {
 		calls++
 		return &ScorecardData{
 			Live: "trend-filter-200", AsOf: "2026-11-30",
-			Card: &shadow.Card{Since: "2026-11-02", Days: 21, Note: "noise under 12 months", Rows: []shadow.Row{
+			Card: &shadow.Card{Since: "2026-11-02", Days: 21, Note: "noise under 12 months", Benchmark: "XIU.TO", Rows: []shadow.Row{
 				{Book: "strategy", Role: "live"},
 				{Book: "benchmark", Role: "benchmark", StartEquity: 10000, ReturnPct: 1.5, MaxDDPct: -2.1, Trades: 0},
 				{Book: "shadow:trend-filter-200", Role: "candidate", StartEquity: 10000, ReturnPct: 2.25, MaxDDPct: -1.4, Trades: 3, Sells: 1, RealizedPnL: -4},
