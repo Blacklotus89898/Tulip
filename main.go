@@ -347,7 +347,7 @@ func registerPages(mux *http.ServeMux, e *deskEnv, md *marketdata.Yahoo) {
 			if err != nil {
 				return nil, err
 			}
-			return &web.LiveCharts{Live: lp.StrategyName(), Symbols: lp.Symbols, Since: since, Books: books,
+			return &web.LiveCharts{Live: lp.StrategyName(), Benchmark: strings.TrimSuffix(e.Benchmark, ".TO"), Symbols: lp.Symbols, Since: since, Books: books,
 				Decisions: dec, AsOf: asOf, Counts: counts}, nil
 		},
 		Backtest: func(ctx context.Context) (*web.BacktestSet, error) {
