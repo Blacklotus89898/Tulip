@@ -142,9 +142,9 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
   function pct(x, d) { return (x >= 0 ? "+" : "") + (x * 100).toFixed(d == null ? 1 : d) + "%"; }
   function money(x) { return "$" + Math.round(x).toLocaleString(); }
   function short(s) { return s.replace(/\.TO$/, ""); }
-  function bookLabel(b, live) {
+  function bookLabel(b, live, bench) {
     if (b.role === "live") return "your paper book";
-    if (b.role === "benchmark") return "XIU buy & hold";
+    if (b.role === "benchmark") return (bench || "benchmark") + " buy & hold";
     var n = b.book.replace(/^shadow:/, "");
     return n + (n === live ? " (live strategy)" : "");
   }
@@ -273,7 +273,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
       var base = b.points.length ? b.points[0].equity : 1;
       var c = b.role === "live" ? color(0) : b.role === "benchmark" ? color(1) : color(ci++);
       var isLive = b.role === "live" || b.book === "shadow:" + d.live;
-      return { name: bookLabel(b, d.live), color: c, dash: b.role === "benchmark", width: isLive ? 2.8 : 1.6,
+      return { name: bookLabel(b, d.live, d.benchmark), color: c, dash: b.role === "benchmark", width: isLive ? 2.8 : 1.6,
         pts: b.points.map(function (p) { return { t: T(p.day), y: p.equity / base * 100 }; }),
         raw: b.points };
     });
@@ -306,7 +306,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
       return { name: r.name + (r.live ? " (live)" : ""), color: r.live ? color(0) : color(ci++), width: r.live ? 2.8 : 1.6,
         pts: r.curve.map(function (p) { return { t: T(p.day), y: p.equity }; }) };
     });
-    series.push({ name: "XIU buy & hold", color: color(1), dash: true, width: 1.6,
+    series.push({ name: bt.bench.name, color: color(1), dash: true, width: 1.6,
       pts: bt.bench.curve.map(function (p) { return { t: T(p.day), y: p.equity }; }) });
     function draw() {
       lineChart(host, series, { label: "backtest equity", log: true, shadeFrom: T(bt.holdout_start), height: 320,
@@ -318,7 +318,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
     var tbl = document.getElementById("btTable"); tbl.textContent = "";
     var hr = el("tr"); ["strategy", "CAGR", "max drop", "Sharpe", "held-out CAGR", "trades", "$10k became"].forEach(function (h) { hr.appendChild(el("th", null, h)); });
     tbl.appendChild(hr);
-    runs.concat([Object.assign({ name: "XIU buy & hold" }, bt.bench)]).forEach(function (r) {
+    runs.concat([bt.bench]).forEach(function (r) {
       var tr = el("tr");
       var name = el("td", null, r.name); if (r.live) name.appendChild(el("span", "badge", "live"));
       tr.appendChild(name);

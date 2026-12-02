@@ -35,10 +35,20 @@ type Row struct {
 
 // Card compares every book over the same period.
 type Card struct {
-	Since string `json:"since"` // first shadow rebalance day = common start
-	Days  int    `json:"days"`
-	Rows  []Row  `json:"rows"`
-	Note  string `json:"note"`
+	Since     string `json:"since"` // first shadow rebalance day = common start
+	Days      int    `json:"days"`
+	Rows      []Row  `json:"rows"`
+	Note      string `json:"note"`
+	Benchmark string `json:"benchmark,omitempty"` // the benchmark book's symbol, from its first fill (XIU.TO, IVV)
+}
+
+// BenchmarkName is the benchmark's short display name: "XIU" on the TSX
+// desk, "IVV" on the US desk (ADR 0006), "benchmark" before its first fill.
+func (c *Card) BenchmarkName() string {
+	if c == nil || c.Benchmark == "" {
+		return "benchmark"
+	}
+	return strings.TrimSuffix(c.Benchmark, ".TO")
 }
 
 type mark struct {
@@ -62,9 +72,9 @@ func Build(ctx context.Context, j *journal.Journal) (*Card, error) {
 	rejected := map[string]int{}
 	for _, e := range evs {
 		var m struct {
-			Book, Day, Month string
-			Equity           float64
-			Targets          map[string]float64
+			Book, Day, Month, Symbol string
+			Equity                   float64
+			Targets                  map[string]float64
 		}
 		if json.Unmarshal(e.Payload, &m) != nil {
 			continue
@@ -77,6 +87,10 @@ func Build(ctx context.Context, j *journal.Journal) (*Card, error) {
 			targets[m.Book] = m.Targets
 		case KindRejected:
 			rejected[m.Book]++
+		case portfolio.KindFill:
+			if m.Book == portfolio.Benchmark && card.Benchmark == "" {
+				card.Benchmark = m.Symbol
+			}
 		case KindMark, LiveMarkKind:
 			marks[m.Book] = append(marks[m.Book], mark{m.Book, m.Day, m.Equity})
 		}
@@ -190,7 +204,7 @@ func (c *Card) Summary(month, live string) (title, body string) {
 		case r.Role == "live":
 			return "your paper book"
 		case r.Role == "benchmark":
-			return "XIU hold"
+			return c.BenchmarkName() + " hold"
 		}
 		n := strings.TrimPrefix(r.Book, Prefix)
 		if n == live {

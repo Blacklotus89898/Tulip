@@ -114,7 +114,7 @@ func buildScoreView(d *ScorecardData, at time.Time) scoreView {
 			case r.Role == "live":
 				name, role = "your paper book", "live"
 			case r.Role == "benchmark":
-				name, role = "XIU buy & hold", "benchmark"
+				name, role = c.BenchmarkName()+" buy & hold", "benchmark"
 			case name == d.Live:
 				role = "candidate · live strategy"
 			}

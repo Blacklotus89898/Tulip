@@ -27,7 +27,8 @@ var chartsPage []byte
 // LiveCharts is the journal side: book values and today's decisions.
 type LiveCharts struct {
 	Live      string                       `json:"live"`
-	Symbols   []string                     `json:"symbols"` // risk symbols, then the safe one (last)
+	Benchmark string                       `json:"benchmark"` // short display name: XIU (TSX desk), IVV (US desk)
+	Symbols   []string                     `json:"symbols"`   // risk symbols, then the safe one (last)
 	Since     string                       `json:"since"`
 	Books     []shadow.BookSeries          `json:"books"`
 	Decisions map[string]strategy.Decision `json:"-"`
