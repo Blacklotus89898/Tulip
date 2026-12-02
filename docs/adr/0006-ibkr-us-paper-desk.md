@@ -182,3 +182,174 @@ it off.
   restart, and credentials. The ntfy noise budget from the golden-signals work
   applies, so a dropped connection pages once, not every cycle.
 - The spike can disprove the library choice cheaply, before any refactor.
+
+## Amendment 2026-12-01: documentation review before the spike
+
+Status stays **Proposed**. This section corrects facts that changed since
+2026-11-14 and closes design gaps found by reading the code that #8 merged.
+The work breakdown is in [docs/plans/ibkr-desk.md](../plans/ibkr-desk.md).
+
+**Source tags.** IBKR's current documentation site (interactivebrokers.com,
+IBKR Campus) refuses automated fetches, so this review read IBKR's
+**deprecated** TWS API mirror on GitHub Pages and third-party sources. Each
+claim is tagged: **[IBKR]** IBKR's own page, **[mirror]** the deprecated
+GitHub Pages docs, **[community]** a maintainer or forum, **[spike]** not
+verified, so the spike must prove it. Sources are listed at the end.
+
+### A1. IBC is retired: pin it now, plan the move (corrects §6)
+- IBC (the unattended-login tool §6 relies on) **stopped development on
+  2026-09-01** and its repository is archived; 3.24.2 is the last release
+  **[community]**. gnzsnz/ib-gateway-docker will switch from IBC to
+  *ibcontroller* **not before 2027-01-10**, and that switch breaks its env
+  variables **[community]**.
+- Decision: the spike and first deploy **pin a gnzsnz tag published before
+  the switch, by digest** (stable channel: Gateway 10.50.1h + IBC 3.24.2 at
+  the time of writing). Moving to ibcontroller is a dated follow-up after it
+  ships and has been read, not a Renovate auto-bump; Renovate is told to
+  ignore the major change.
+- Fallbacks if both stall: community IBC forks or `ibg-controller` (Python
+  agent). Both are **unvetted**; adopting either needs its own review.
+- §6 said IBKR's licence forbids redistributing pre-built images.
+  gnzsnz publishes images to GHCR, so that reason is not established.
+  We still **build our own image from the gnzsnz Dockerfile** (pinned
+  base, our GHCR, digest-pinned), now justified as supply-chain control, not
+  licensing.
+
+### A2. The Web API was considered and rejected (confirms §5)
+IBKR's Web API needs OAuth to run unattended; OAuth is documented for
+institutions, advisors and third-party services, and IBKR support states retail
+clients may use only the Client Portal Gateway, which needs a manual browser
+login **[IBKR, community]**. Community reports say OAuth 1.0a sometimes works
+for individuals, unsupported **[community]**. Unattended retail access is
+therefore the TWS socket API through IB Gateway, as §5 chose.
+
+### A3. The cluster holds paper-account credentials only (tightens §6)
+The Gateway logs in with the **paper account's own username and password**
+(gnzsnz `TWS_USERID_PAPER` / `TWS_PASSWORD_PAPER_FILE`), never the live
+account's. The cluster then has no secret that can trade real money, and the
+operator's live login (mobile, web) is never displaced by Tulip's session.
+**[spike]**: the paper username logs in alone, and whether it needs 2FA:
+sources disagree **[community]**. The weekly re-authentication after
+Sunday 01:00 ET applies regardless **[community: IBC guide]**. If paper
+needs a second factor, the Gateway waits for the operator's phone once a week
+and Tulip pages once (`broker.unavailable`).
+
+### A4. A desk mode that says what it does (closes a gap in §1)
+`Desk.CoPilot()` is `Account != nil` (`internal/desk/copilot.go`), and
+`Approve`/`AutoExecute` refuse when it is true. That predicate is what keeps
+the TSX desk from ever trading. An IBKR desk is account-backed **and**
+executes, so the predicate must become an explicit mode:
+
+| mode | account source | places orders | used by |
+|---|---|---|---|
+| `paper` | none (synthetic books) | synthetic fills | `us` today |
+| `copilot` | Questrade, read-only | **never** | `tsx` |
+| `broker-paper` | IBKR paper | yes, through the broker interface | `us` after the spike |
+
+`copilot` stays the only mode a Questrade account can be wired to, enforced
+at construction, and tests pin that `tsx` in co-pilot still refuses
+`Approve` and `AutoExecute`. This change ships **alone, before** any IBKR
+code (AGENTS.md: guarantees are not changed as a side effect).
+
+### A5. Submit now, fill later (refines §5)
+- `Desk.Broker` is a concrete `broker.Paper` whose `Fill` is synchronous, and
+  `execute` holds `d.mu` while calling it. The broker interface becomes
+  `Submit(ctx, Order) (Ack, error)` with fills arriving through reconciliation.
+  `broker.Paper` implements it by acking and producing the fill at once, so
+  the `paper` mode behaves as today. Calls under `d.mu` get a short deadline.
+- **Only the strategy book goes to IBKR.** The benchmark book
+  (`InitBenchmark`) and every shadow book stay synthetic: they are
+  accounting, not trading (ADR 0004).
+- **Write-ahead.** Order of operations: claim the suggestion (single use,
+  unchanged) -> journal `order.submitting` {suggestion id, orderId,
+  orderRef = suggestion id} -> `placeOrder` -> journal `order.submitted`
+  {permId} when `openOrder` returns. A crash between the two journal events is
+  resolved at startup by looking the orderRef up in open orders, completed
+  orders and today's executions. A claimed suggestion is **never resent
+  automatically**: it is found, or journaled `order.lost` and the operator is
+  paged.
+- **Do not trust `orderStatus` alone.** IBKR documents duplicate
+  `orderStatus` messages and says a status callback is not guaranteed for
+  every change; market orders that fill immediately often send none. It
+  recommends watching `execDetails` as well **[mirror]**. Fills are
+  therefore journaled from executions, once per execId (`executions_seen`).
+  A correction arrives as another execution whose execId differs only after
+  the final period **[mirror]**; both stay in the append-only journal, and the
+  correction supersedes the earlier execution in the strategy's record.
+- **Matching** reuses `Desk.Reconcile`, keyed by `orderRef` (then `permId`)
+  instead of symbol and side. `orderRef` and `permId` are on the order and
+  completed-order objects **[community]**; whether `orderRef` is on the
+  Execution object itself is **[spike]** (if not, join through orderId/permId
+  from `openOrder`).
+- **Working orders reserve cash.** An account snapshot does not include a
+  working order's cost. While a Tulip order on a symbol is working, the desk
+  proposes nothing new for that symbol and sizes others against cash minus
+  the working order's limit value.
+- **Order type:** marketable **limit**, DAY, `outsideRth=false`, limit =
+  reference price x (1 +/- the suggestion's band). No market orders, so a
+  thin print can't fill far from the band Thorn approved.
+- **Order IDs:** taken from `nextValidId` and increased by one per order;
+  IDs must exceed every ID previously returned, and a reused ID is error 103
+  **[mirror]**. The first message after `nextValidId` can be dropped
+  **[mirror]**, so the client waits a moment before its first request and
+  checks every request got an answer.
+- **Executions are visible only since midnight on IB Gateway** (the 7-day
+  view is a TWS Trade Log setting Gateway can't change) **[mirror]**. So the
+  end-of-day reconciliation runs after the 16:00 ET close and **before**
+  the Gateway's daily restart, which is set to 23:30 ET. A missed day is
+  caught by IBKR's Flex Web Service statement **[spike]**, or flagged for the
+  operator.
+- **Account data:** one `reqAccountSummary` subscription (only two are
+  allowed at a time **[mirror]**), cancelled and recreated on reconnect; it
+  pushes changes about every three minutes **[mirror]**, so sizing also asks
+  `reqPositions` for a fresh snapshot.
+- **Pacing:** at most 50 client messages a second for all clients of one
+  Gateway; error 100 then disconnects **[mirror]**. Tulip sends a handful per
+  cycle; the client still rate-limits itself.
+- **Connection errors handled explicitly:** 1100 (IB connection lost: stop
+  submitting), 1101/1102 (restored: reconcile before submitting), 502/504
+  (socket: back off, reconnect), 326 (client id in use: fixed client id per
+  desk, fail loudly), 2104/2106/2158 (informational) **[mirror]**.
+
+### A6. Gateway settings that can block or misroute orders [spike]
+- **Read-Only API** is on by default and, while on, hides order information
+  from the API too **[mirror]**; it must be off for this desk, which is why the
+  socket stays on 127.0.0.1 inside the pod.
+- **Order precautions** (price-percentage and size checks, errors 109/163)
+  can hold API orders **[mirror]**; the spike records which are on and sets
+  them to match Thorn's caps rather than bypassing them.
+- **Market data on paper:** the paper account shares the live account's
+  market-data subscriptions; whether marketable limit orders fill on paper
+  without a US data subscription is unknown.
+- **Master client id** unset; Tulip uses one fixed client id per desk and sees
+  only its own orders, so a manual order the operator places in the paper
+  account is journaled as `broker.manual_trade` through executions.
+
+### A7. The Canadian-listing rule is confirmed
+IBKR's own Web API page "Canadian Residents Restricted From Programmatically
+Trading Canadian Products" states IBKR Canada does not allow client
+applications to submit orders for Canadian-exchange products, citing CIRO
+DMR 3200 A **[IBKR]**. §4's code guard stays exactly as written.
+
+### A8. Library check (confirms §5)
+scmhub/ibapi: MIT, v0.10.50 (server version 226), Go 1.26, about monthly
+releases through 2026-09, one maintainer, no open issues **[community]**. Its
+README warns to "test extensively" before live use. Tulip wraps it behind a
+small Tulip-owned interface holding exactly the §5 subset, so the library is
+replaceable; unit tests use a fake of **that** interface, and one integration
+test runs against a paper Gateway behind a build tag. The TWS API now speaks
+protobuf and renamed `CommissionReport` to `CommissionAndFeesReport`
+**[community]**; the spike confirms the library handles both. Fallback stays
+rust-ibapi (MIT, actively developed, auto-reconnect without resuming
+subscriptions) **[community]**.
+
+### Sources for this amendment
+- IBKR, Canadian residents restriction: https://www.interactivebrokers.com/docs/web-api/v1/requirements-limitations/canadian-residents-restricted-from-programmatically-trading-canadian-products
+- IBKR, Trading Web API (OAuth scope): https://www.interactivebrokers.com/campus/ibkr-api-page/web-api-trading/
+- IBKR TWS API (deprecated mirror): https://interactivebrokers.github.io/tws-api/order_submission.html, /executions_commissions.html, /connection.html, /message_codes.html, /introduction.html, /account_summary.html, /open_orders.html, /initial_setup.html
+- IBC (retired): https://github.com/IbcAlpha/IBC and its user guide; https://github.com/IbcAlpha/IBC/discussions/347
+- gnzsnz/ib-gateway-docker: https://github.com/gnzsnz/ib-gateway-docker
+- scmhub/ibapi: https://github.com/scmhub/ibapi ; rust-ibapi: https://github.com/wboayue/rust-ibapi
+- OAuth for individuals (community): https://github.com/Voyz/ibind/wiki/OAuth-1.0a
+- Paper-account 2FA (community, conflicting): https://github.com/gnzsnz/ib-gateway-docker/discussions/126
+- orderRef / permId on completed orders (community): https://groups.io/g/twsapi/topic/persistent_reqid_or_orderid/95803352
