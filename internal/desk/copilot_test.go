@@ -20,7 +20,7 @@ func (f *fakeAccount) Snapshot(context.Context) (*Snapshot, error) { return f.sn
 
 func copilotHarness(t *testing.T, acct *fakeAccount) *harness {
 	h := newHarness(t)
-	h.d.Account = acct
+	h.d.Mode, h.d.Account = ModeCoPilot, acct
 	return h
 }
 
@@ -60,7 +60,7 @@ func TestCoPilotSizesFromTheAccountAndNeverFills(t *testing.T) {
 		t.Fatalf("an order beyond the real cash must be rejected, got (%v, %+v, %v)", s, v, err)
 	}
 
-	h.d.Account = &fakeAccount{snap: &Snapshot{Cash: 5000, Equity: 5000, Held: map[string]int{}}}
+	h.d.Mode, h.d.Account = ModeCoPilot, &fakeAccount{snap: &Snapshot{Cash: 5000, Equity: 5000, Held: map[string]int{}}}
 	s := h.proposeBuy(t, 2)
 	_, close := calendar.SessionBounds(*h.now)
 	if !s.Expires.Equal(close) {
