@@ -353,3 +353,44 @@ subscriptions) **[community]**.
 - OAuth for individuals (community): https://github.com/Voyz/ibind/wiki/OAuth-1.0a
 - Paper-account 2FA (community, conflicting): https://github.com/gnzsnz/ib-gateway-docker/discussions/126
 - orderRef / permId on completed orders (community): https://groups.io/g/twsapi/topic/persistent_reqid_or_orderid/95803352
+
+## Spike results (2026-12-02 and 2026-12-03)
+
+Run from a laptop against a paper Gateway on 127.0.0.1, image
+`ghcr.io/gnzsnz/ib-gateway:10.50.1i` (upstream image, not yet our own build;
+digest `sha256:27cb53d291a4a272cfd35a0de3a6379b5a07637040ce36ddc0103fb3bc681726`).
+One idle reading: 569 MiB memory, 0.4% CPU.
+Code: branch `spike/ibkr`, not merged.
+
+**Observed**
+- scmhub/ibapi connects, receives `nextValidId`, and handles account summary,
+  positions, contract details, orders and `CommissionAndFeesReport`. The Go
+  library stays.
+- IVV, EFA and IEF resolve to conIds 8991352, 13002510 and 15547844.
+- A DAY limit buy of 1 IVV, 0.2% above a delayed price, filled within seconds
+  with no market data subscription. Commission 1.00 USD.
+- `orderRef` is echoed on `openOrder`, `execDetails` and `completedOrder`.
+- After a Gateway container restart the paper login came back with no manual
+  step, and completed orders and executions were still found by `orderRef`.
+  A new client also found them.
+- Without a subscription, US ETF quotes are delayed (notice 10167) and there
+  is no USD.CAD quote through the API (error 10089).
+- A 10,000 USD.CAD buy on IDEALPRO filled through the API despite the
+  odd-lot warning (below 25,000 USD). Commission 2.85 CAD.
+
+**Consequences for step 4**
+- The paper account's base currency is CAD, and it bought a USD ETF while
+  holding no USD. It evidently can borrow. Size orders from settled USD cash
+  only, never from buying power, and refuse any order that would take USD
+  below zero.
+- Read cash per currency; the account summary used so far reports CAD totals.
+- A currency conversion appears in `reqPositions` as a `USD` entry. It is not
+  a holding.
+- Quotes cannot come from the Gateway alone; keep Tulip's own price source.
+
+**Not yet tested**
+- Restart during a working order, 1101/1102 handling, duplicate-submit
+  protection.
+- The Canadian-listing guard, order precautions, Flex Web Service backstop.
+- Whether a first login asks for 2FA.
+- Gateway memory and CPU during a cycle; our own image build.
