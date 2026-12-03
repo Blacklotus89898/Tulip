@@ -423,7 +423,7 @@ func (g *Gateway) CommissionAndFeesReport(r ibapi.CommissionAndFeesReport) {
 func (g *Gateway) AccountSummary(rid int64, _, tag, value, currency string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if rid != g.waiting || tag != "CashBalance" || currency != "USD" {
+	if rid != g.waiting || tag != "$LEDGER-CashBalance" || currency != "USD" {
 		return
 	}
 	if v, err := strconv.ParseFloat(value, 64); err == nil {

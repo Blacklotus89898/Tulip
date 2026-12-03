@@ -57,13 +57,13 @@ func TestCallbacksResolveTheirRequest(t *testing.T) {
 	if err, done := result(g); !done || err != nil || g.placed != 9001 {
 		t.Fatalf("done=%v err=%v perm=%d", done, err, g.placed)
 	}
-	g.AccountSummary(7, "", "CashBalance", "10", "CAD")
+	g.AccountSummary(7, "", "$LEDGER-CashBalance", "10", "CAD")
 	g.AccountSummary(7, "", "BuyingPower", "30", "USD")
-	g.AccountSummary(8, "", "CashBalance", "20", "USD")
+	g.AccountSummary(8, "", "$LEDGER-CashBalance", "20", "USD")
 	if g.hasCash {
-		t.Fatal("only this request's USD CashBalance counts")
+		t.Fatal("only this request's USD ledger cash counts")
 	}
-	g.AccountSummary(7, "", "CashBalance", "9260.5", "USD")
+	g.AccountSummary(7, "", "$LEDGER-CashBalance", "9260.5", "USD")
 	if !g.hasCash || g.account.USDCash != 9260.5 {
 		t.Fatalf("%+v", g.account)
 	}
