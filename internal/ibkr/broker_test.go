@@ -230,3 +230,25 @@ func TestSubmitNeverBorrowsOrShorts(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectedNeverWaitsForADial(t *testing.T) {
+	dialing, release := make(chan struct{}), make(chan struct{})
+	var bounded bool
+	b := &Broker{Dial: func(ctx context.Context) (Conn, error) {
+		_, bounded = ctx.Deadline()
+		close(dialing)
+		<-release
+		return &fake{}, nil
+	}}
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = b.session(context.Background()) }()
+	<-dialing
+	if b.Connected() {
+		t.Error("not connected while dialing")
+	}
+	close(release)
+	<-done
+	if !b.Connected() || !bounded {
+		t.Errorf("connected=%v bounded=%v", b.Connected(), bounded)
+	}
+}

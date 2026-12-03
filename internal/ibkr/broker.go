@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Blacklotus89898/Tulip/internal/broker"
@@ -22,6 +23,9 @@ var usExchanges = map[string]bool{"ARCA": true, "NASDAQ": true, "NYSE": true, "B
 // execution without one.
 const feeWait = 5 * time.Minute
 
+// dialTimeout bounds one dial: others wait on the session meanwhile.
+const dialTimeout = 10 * time.Second
+
 // redialGap is the shortest time between two dial attempts.
 const redialGap = 30 * time.Second
 
@@ -33,7 +37,8 @@ type Broker struct {
 
 	mu   sync.Mutex
 	conn Conn
-	last time.Time // last dial attempt
+	last time.Time            // last dial attempt
+	up   atomic.Pointer[Conn] // read without mu, so /metrics never waits for a dial
 }
 
 func (b *Broker) now() time.Time {
@@ -58,11 +63,15 @@ func (b *Broker) session(ctx context.Context) (Conn, error) {
 		return nil, fmt.Errorf("no Gateway session; next attempt in %s", redialGap-b.now().Sub(b.last))
 	}
 	b.last = b.now()
-	c, err := b.Dial(ctx)
+	b.up.Store(nil)
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	c, err := b.Dial(dctx)
 	if err != nil {
 		return nil, err
 	}
 	b.conn = c
+	b.up.Store(&c)
 	return c, nil
 }
 
@@ -242,9 +251,8 @@ func (a Account) Holdings(allow []string) map[string]int {
 
 // Connected reports whether a session is up, without dialing.
 func (b *Broker) Connected() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.conn != nil && b.conn.Alive()
+	c := b.up.Load()
+	return c != nil && (*c).Alive()
 }
 
 // Source reads the account for sizing (ADR 0006 §5): USD cash and the
