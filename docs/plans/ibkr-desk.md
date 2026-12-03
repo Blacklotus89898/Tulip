@@ -64,6 +64,9 @@ No IBKR code. Pure safety refactor.
   `paper` behaves exactly as before (existing tests unchanged).
 
 ## Step 3: async broker interface (`refactor(broker): submit/ack interface (ADR 0006 A5)`)
+**Done.** Left for step 4: releasing a working order, reserving its cash and
+blocking a second order on its symbol across cycles.
+Also step 4: async fills through `Reconcile`, matched by order reference.
 - `broker.Broker` interface: `Submit(ctx, Order) (Ack, error)`; fills come
   back as `desk.Execution` through `Reconcile`.
 - `broker.Paper` implements it and fills immediately, so `paper` mode output

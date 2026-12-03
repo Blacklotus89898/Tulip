@@ -1,6 +1,6 @@
 // Package desk turns proposals into suggestions and — only with the
-// operator's approval — into paper fills (ADR 0002 §3). It is the ONLY place
-// broker.Fill is called for the strategy book: from Approve, or — in the
+// operator's approval — into orders (ADR 0002 §3). It is the ONLY place an
+// order is submitted for the strategy book: from Approve, or — in the
 // operator-enabled paper-training mode (ADR 0005) — from AutoExecute, for the
 // rules' own suggestions only.
 //
@@ -109,7 +109,8 @@ type ProposeRequest struct {
 type Desk struct {
 	J              *journal.Journal
 	MD             marketdata.Source
-	Broker         broker.Paper
+	Broker         broker.Broker // the strategy book's broker; nil = Paper
+	Paper          broker.Paper  // synthetic fills: the benchmark, and the fee model
 	Cfg            Config
 	PassphraseHash string // TULIP_APPROVAL_PASSPHRASE_HASH; empty = approvals disabled
 	Limiter        *approval.Limiter
@@ -162,7 +163,7 @@ type State struct {
 func (d *Desk) LoadState(ctx context.Context) (*State, error) {
 	evs, err := d.J.ByKinds(ctx, portfolio.KindFunded, portfolio.KindFill,
 		KindSuggestionCreated, KindSuggestionDeclined, KindSuggestionExpired, KindOrderRejected,
-		KindSuggestionActed, KindKillArmed, KindKillDisarmed)
+		KindSuggestionActed, KindOrderSubmitting, KindKillArmed, KindKillDisarmed)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +184,7 @@ func (d *Desk) LoadState(ctx context.Context) (*State, error) {
 				order = append(order, s.ID)
 				st.CreatedDays[s.Created.In(calendar.Toronto).Format("2006-01-02")]++
 			}
-		case KindSuggestionDeclined, KindSuggestionExpired, KindOrderRejected, KindSuggestionActed:
+		case KindSuggestionDeclined, KindSuggestionExpired, KindOrderRejected, KindSuggestionActed, KindOrderSubmitting:
 			var t struct {
 				ID string `json:"id"`
 			}
@@ -267,7 +268,7 @@ func (d *Desk) dayPnL(ctx context.Context, equity float64) float64 {
 func (d *Desk) quotes(ctx context.Context, b *portfolio.Book) map[string]float64 {
 	px := map[string]float64{}
 	for sym := range b.Positions {
-		if q, err := d.MD.Quote(ctx, sym); err == nil {
+		if q, err := d.quote(ctx, sym); err == nil {
 			px[sym] = q.Price
 		}
 	}
@@ -305,7 +306,7 @@ func (d *Desk) Propose(ctx context.Context, cycle string, r ProposeRequest) (*Su
 	if r.Candidate != nil {
 		ref, signalOn = r.Candidate.RefPrice, r.Candidate.SignalOn
 	} else {
-		q, err := d.MD.Quote(ctx, r.Symbol)
+		q, err := d.quote(ctx, r.Symbol)
 		if err != nil {
 			_, _ = d.J.Append(ctx, "data.unavailable", cycle, map[string]string{"symbol": r.Symbol, "error": err.Error()})
 			return nil, thorn.Verdict{}, err
@@ -453,8 +454,8 @@ func (d *Desk) checkPassphrase(ctx context.Context, id, passphrase string, who A
 }
 
 // Approve is the operator approving one suggestion. On success the paper
-// order executes immediately (subject to the execution checks) and the fill
-// is returned. This is the only path to broker.Fill for the strategy book.
+// order is submitted (subject to the execution checks). The paper broker
+// returns the fill; a real broker returns nil: the order is working.
 func (d *Desk) Approve(ctx context.Context, id, displayedHash, passphrase string, who Approver) (*portfolio.Fill, error) {
 	if d.CoPilot() {
 		return nil, ErrCoPilot // Tulip never fills against a real account
@@ -488,7 +489,7 @@ func (d *Desk) Approve(ctx context.Context, id, displayedHash, passphrase string
 }
 
 // execute runs the execution checks — fresh quote, no lookahead, band, Thorn
-// again — and fills. The caller holds d.mu and has claimed the suggestion.
+// again — and submits. The caller holds d.mu and has claimed the suggestion.
 func (d *Desk) execute(ctx context.Context, s *Suggestion, now time.Time) (*portfolio.Fill, error) {
 	cfg := d.cfg()
 	id := s.ID
@@ -496,7 +497,7 @@ func (d *Desk) execute(ctx context.Context, s *Suggestion, now time.Time) (*port
 		_, _ = d.J.Append(ctx, KindOrderRejected, "", map[string]any{"id": id, "reasons": reasons})
 		return nil, fmt.Errorf("order rejected at execution: %s", strings.Join(reasons, "; "))
 	}
-	q, err := d.MD.Quote(ctx, s.Symbol)
+	q, err := d.quote(ctx, s.Symbol)
 	if err != nil {
 		return reject("no quote: " + err.Error())
 	}
@@ -527,14 +528,7 @@ func (d *Desk) execute(ctx context.Context, s *Suggestion, now time.Time) (*port
 	if !v.Allowed {
 		return reject(v.Reasons...)
 	}
-	fill, err := d.Broker.Fill(portfolio.Strategy, s.Side, s.Symbol, s.Qty, q, s.ID)
-	if err != nil {
-		return reject(err.Error())
-	}
-	if _, err := d.J.Append(ctx, portfolio.KindFill, "", fill); err != nil {
-		return nil, err
-	}
-	return &fill, nil
+	return d.submit(ctx, broker.Order{Book: portfolio.Strategy, Side: s.Side, Symbol: s.Symbol, Qty: s.Qty, SuggestionID: s.ID, Quote: q})
 }
 
 // ---- paper training: auto-execution (Tulip ADR 0005) ----
@@ -595,7 +589,7 @@ func (d *Desk) InitBenchmark(ctx context.Context) (*portfolio.Fill, error) {
 	if open, _ := d.Cal.IsOpen(d.now()); !open {
 		return nil, nil
 	}
-	q, err := d.MD.Quote(ctx, cfg.Benchmark)
+	q, err := d.quote(ctx, cfg.Benchmark)
 	if err != nil {
 		return nil, err
 	}
@@ -603,7 +597,7 @@ func (d *Desk) InitBenchmark(ctx context.Context) (*portfolio.Fill, error) {
 	if qty < 1 {
 		return nil, nil
 	}
-	fill, err := d.Broker.Fill(portfolio.Benchmark, "buy", cfg.Benchmark, qty, q, "")
+	fill, err := d.Paper.Fill(portfolio.Benchmark, "buy", cfg.Benchmark, qty, q, "")
 	if err != nil {
 		return nil, err
 	}
