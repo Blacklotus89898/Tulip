@@ -1,0 +1,12 @@
+portfolio.funded {"book":"strategy","cash":10000}
+portfolio.funded {"book":"benchmark","cash":10000}
+order.filled {"book":"benchmark","symbol":"XIU.TO","side":"buy","qty":199,"price":50.05,"quote_price":50,"quote_time":"2026-10-26T14:45:00Z","fee":0}
+suggestion.created {"id":"sug_A","created":"2026-10-26T15:00:00Z","expires":"2026-10-26T15:30:00Z","symbol":"XIU.TO","side":"buy","qty":10,"ref_price":50,"band_pct":0.03,"signal_on":"2026-10-23","source":"rules","rationale":"test: a justification long enough to pass","candidate":{"strategy":"momentum-v1","symbol":"XIU.TO","side":"buy","qty":10,"ref_price":50,"signal_on":"2026-10-23","reason":"","signals":null},"hash":"HASH"}
+approval.accepted {"id":"sug_A","ip":"192.168.0.50","user_agent":"test"}
+order.filled {"book":"strategy","symbol":"XIU.TO","side":"buy","qty":10,"price":50.05,"quote_price":50,"quote_time":"2026-10-26T14:45:00Z","fee":0,"suggestion_id":"sug_A"}
+suggestion.created {"id":"sug_B","created":"2026-10-26T15:00:00Z","expires":"2026-10-26T15:30:00Z","symbol":"XIU.TO","side":"buy","qty":5,"ref_price":50,"band_pct":0.03,"signal_on":"2026-10-23","source":"rules","rationale":"test: a justification long enough to pass","candidate":{"strategy":"momentum-v1","symbol":"XIU.TO","side":"buy","qty":5,"ref_price":50,"signal_on":"2026-10-23","reason":"","signals":null},"hash":"HASH"}
+order.auto_executed {"by":"paper-training","id":"sug_B"}
+order.filled {"book":"strategy","symbol":"XIU.TO","side":"buy","qty":5,"price":50.05,"quote_price":50,"quote_time":"2026-10-26T14:45:00Z","fee":0,"suggestion_id":"sug_B"}
+suggestion.created {"id":"sug_C","created":"2026-10-26T15:00:00Z","expires":"2026-10-26T15:30:00Z","symbol":"XIU.TO","side":"buy","qty":5,"ref_price":50,"band_pct":0.03,"signal_on":"2026-10-23","source":"rules","rationale":"test: a justification long enough to pass","candidate":{"strategy":"momentum-v1","symbol":"XIU.TO","side":"buy","qty":5,"ref_price":50,"signal_on":"2026-10-23","reason":"","signals":null},"hash":"HASH"}
+order.auto_executed {"by":"paper-training","id":"sug_C"}
+order.rejected {"id":"sug_C","reasons":["quote is 2h0m0s old (max 30m0s)"]}

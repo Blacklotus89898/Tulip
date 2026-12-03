@@ -166,6 +166,10 @@ func (h *handler) submit(w http.ResponseWriter, r *http.Request) {
 			render(w, code, view{Title: "not executed", Message: err.Error(), Error: true, S: s, Pending: pending})
 			return
 		}
+		if fill == nil {
+			render(w, http.StatusOK, view{Title: "submitted", S: s, Message: "Order submitted to the broker. It is not filled yet."})
+			return
+		}
 		render(w, http.StatusOK, view{Title: "filled", S: s,
 			Message: "Paper fill: " + fill.Side + " " + strconv.Itoa(fill.Qty) + " " + fill.Symbol + " at " + num(fill.Price) + " (quote " + num(fill.QuotePrice) + " @ " + fill.QuoteTime + ")"})
 	default:

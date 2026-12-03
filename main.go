@@ -244,7 +244,7 @@ func buildDesk(ctx context.Context, logger *slog.Logger, md *marketdata.Yahoo, s
 	isTSX := sp.Name == "tsx"
 	cfg := desk.Config{Thorn: sp.Thorn}
 	d := &desk.Desk{
-		J: j, MD: md, Broker: broker.Paper{SlippageBps: 10}, Cfg: cfg,
+		J: j, MD: md, Paper: broker.Paper{SlippageBps: 10}, Cfg: cfg,
 		PassphraseHash: sp.PassHash, Limiter: &approval.Limiter{}, AutoPaper: autoPaper,
 	}
 	if !isTSX { // the TSX desk keeps its zero values (TSX calendar, XIU benchmark)

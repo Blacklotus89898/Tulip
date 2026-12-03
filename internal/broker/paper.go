@@ -1,5 +1,5 @@
-// Package broker executes orders behind an interface (ADR 0001 §4). v1 has
-// only the paper broker: a synthetic fill at the observed quote plus slippage.
+// Package broker executes orders behind an interface (ADR 0001 §4). So far it
+// has only the paper broker: a synthetic fill at the quote plus slippage.
 // There is deliberately no live implementation in v1 (ADR 0001 §8).
 package broker
 

@@ -90,7 +90,9 @@ func (d *Desk) sizingBook(ctx context.Context, cycle string, st *State) (*portfo
 		b := st.Books[portfolio.Strategy]
 		return b, b.Equity(d.quotes(ctx, b)), nil
 	}
-	snap, err := d.Account.Snapshot(ctx)
+	sctx, cancel := context.WithTimeout(ctx, ioTimeout) // Propose holds d.mu
+	defer cancel()
+	snap, err := d.Account.Snapshot(sctx)
 	if err != nil {
 		_, _ = d.J.Append(ctx, KindBrokerUnavailable, cycle, map[string]string{"error": err.Error()})
 		return nil, 0, fmt.Errorf("account snapshot unavailable — proposing nothing: %w", err)

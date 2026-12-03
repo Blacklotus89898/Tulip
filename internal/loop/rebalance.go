@@ -96,7 +96,7 @@ func (l *Loop) rebalanceOnce(ctx context.Context, cycle string, hist HistorySour
 		if qty < 0 {
 			side, qty = "sell", -qty
 		}
-		why := p.Justify(o, month, l.Desk.Broker.FeePerOrder)
+		why := p.Justify(o, month, l.Desk.Paper.FeePerOrder)
 		s, _, err := l.Desk.Propose(ctx, cycle, desk.ProposeRequest{Symbol: o.Symbol, Side: side, Qty: qty, Source: "rules", Rationale: why})
 		switch {
 		case err != nil:
@@ -111,9 +111,13 @@ func (l *Loop) rebalanceOnce(ctx context.Context, cycle string, hist HistorySour
 			}
 			// Paper training (ADR 0005): fill now. A failed execution is
 			// journaled (order.rejected) and closes the suggestion either way.
-			if _, err := l.Desk.AutoExecute(ctx, s.ID); err != nil {
+			fill, err := l.Desk.AutoExecute(ctx, s.ID)
+			if err != nil {
 				_, _ = j.Append(ctx, "autoexecute.error", cycle, map[string]string{"id": s.ID, "symbol": o.Symbol, "error": err.Error()})
 				return
+			}
+			if fill == nil {
+				return // working at the broker: still pending here, so buys wait
 			}
 			delete(pending, o.Symbol)
 			if side == "sell" {

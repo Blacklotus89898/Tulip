@@ -269,7 +269,7 @@ func TestPaperTrainingRebalanceFillsWithoutApproval(t *testing.T) {
 	d.AutoPaper = true
 	// Seed a holding the trend filter wants gone: XEF is in a downtrend.
 	q, _ := l.MD.Quote(ctx, "XEF.TO")
-	f, err := d.Broker.Fill(portfolio.Strategy, "buy", "XEF.TO", 100, q, "")
+	f, err := d.Paper.Fill(portfolio.Strategy, "buy", "XEF.TO", 100, q, "")
 	if err != nil {
 		t.Fatal(err)
 	}
