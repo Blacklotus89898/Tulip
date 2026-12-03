@@ -31,6 +31,15 @@ func (d *Desk) quote(ctx context.Context, symbol string) (marketdata.Quote, erro
 	return d.MD.Quote(ctx, symbol)
 }
 
+// paperBroker reports whether the strategy book fills synthetically.
+func (d *Desk) paperBroker() bool {
+	switch d.Broker.(type) {
+	case nil, broker.Paper, *broker.Paper:
+		return true
+	}
+	return false
+}
+
 // submit sends a checked order to the strategy book's broker. A nil fill with
 // a nil error means the order is working. The caller holds d.mu and has
 // claimed the suggestion.
@@ -39,16 +48,12 @@ func (d *Desk) submit(ctx context.Context, o broker.Order) (*portfolio.Fill, err
 	if d.Broker != nil {
 		b = d.Broker
 	}
-	paper := false
-	switch b.(type) {
-	case broker.Paper, *broker.Paper:
-		paper = true
-	}
+	paper := d.paperBroker()
 	// Once the order may be out, a cancelled request must not stop the journal.
 	jctx := context.WithoutCancel(ctx)
 	if !paper { // write-ahead: a crash after this is found by reconciliation
 		if _, err := d.J.Append(ctx, KindOrderSubmitting, "", map[string]any{
-			"id": o.SuggestionID, "symbol": o.Symbol, "side": o.Side, "qty": o.Qty,
+			"id": o.SuggestionID, "symbol": o.Symbol, "side": o.Side, "qty": o.Qty, "limit": o.Limit,
 		}); err != nil {
 			return nil, err // not journaled, so not sent
 		}
@@ -65,7 +70,7 @@ func (d *Desk) submit(ctx context.Context, o broker.Order) (*portfolio.Fill, err
 		return nil, fmt.Errorf("order outcome unknown, check the broker: %w", err)
 	}
 	if !paper {
-		if _, err := d.J.Append(jctx, KindOrderSubmitted, "", map[string]string{"id": o.SuggestionID, "order_id": ack.OrderID}); err != nil {
+		if _, err := d.J.Append(jctx, KindOrderSubmitted, "", map[string]string{"id": o.SuggestionID, "order_id": ack.OrderID, "perm_id": ack.PermID}); err != nil {
 			return nil, err
 		}
 		if ack.Fill != nil { // never drop a fill silently

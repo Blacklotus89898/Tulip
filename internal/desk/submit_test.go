@@ -24,7 +24,7 @@ func (f *fakeAsync) Submit(ctx context.Context, o broker.Order) (broker.Ack, err
 	if f.atSubmit != nil {
 		f.atSubmit()
 	}
-	return broker.Ack{OrderID: "42"}, f.err
+	return broker.Ack{OrderID: "42", PermID: "9001"}, f.err
 }
 
 func approve(t *testing.T, h *harness, f *fakeAsync) (*Suggestion, *portfolio.Fill, error) {

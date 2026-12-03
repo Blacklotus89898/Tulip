@@ -40,4 +40,11 @@ func TestSubmittedSellHoldsTheBuysBack(t *testing.T) {
 	if len(w.orders) != 1 || w.orders[0].Side != "sell" {
 		t.Fatalf("want only the sell submitted, got %+v", w.orders)
 	}
+	// Still working next cycle: no resend, and the buys keep waiting.
+	if _, err := l.Cycle(ctx, "test2"); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.orders) != 1 {
+		t.Fatalf("a working sell must hold the next cycle too, got %+v", w.orders)
+	}
 }

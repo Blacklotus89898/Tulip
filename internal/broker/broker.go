@@ -14,11 +14,13 @@ type Order struct {
 	Qty                int
 	SuggestionID       string           // the broker's order reference
 	Quote              marketdata.Quote // the quote that passed the execution checks
+	Limit              float64          // worst acceptable price; Paper ignores it
 }
 
 // Ack is a broker's acceptance of an order.
 type Ack struct {
 	OrderID string
+	PermID  string          // the broker's lasting id, if it has one (order ids may repeat)
 	Fill    *portfolio.Fill // set only by Paper; real fills arrive by reconciliation
 }
 

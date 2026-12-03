@@ -83,6 +83,9 @@ func (l *Loop) rebalanceOnce(ctx context.Context, cycle string, hist HistorySour
 	for _, s := range st.Pending {
 		pending[s.Symbol] = s.Side
 	}
+	for _, o := range st.Working { // sent to the broker, not finished
+		pending[o.Symbol] = o.Side
+	}
 	if len(sells) == 0 && len(buys) == 0 && len(pending) == 0 {
 		_, err := j.Append(ctx, KindRebalanceDone, cycle, map[string]any{"month": month, "strategy": l.Allocator.Name(), "targets": targets})
 		return false, err
