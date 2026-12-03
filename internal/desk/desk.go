@@ -154,6 +154,7 @@ type State struct {
 	Books       map[string]*portfolio.Book
 	Pending     []Suggestion
 	Expired     []Suggestion // expired without being acted on (co-pilot reconciliation)
+	Working     []WorkingOrder
 	KillSwitch  bool
 	KillReason  string
 	CreatedDays map[string]int // suggestions created per Toronto date
@@ -163,7 +164,8 @@ type State struct {
 func (d *Desk) LoadState(ctx context.Context) (*State, error) {
 	evs, err := d.J.ByKinds(ctx, portfolio.KindFunded, portfolio.KindFill,
 		KindSuggestionCreated, KindSuggestionDeclined, KindSuggestionExpired, KindOrderRejected,
-		KindSuggestionActed, KindOrderSubmitting, KindKillArmed, KindKillDisarmed)
+		KindSuggestionActed, KindOrderSubmitting, KindOrderSubmitted,
+		KindOrderCancelled, KindOrderExpired, KindOrderLost, KindKillArmed, KindKillDisarmed)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +177,9 @@ func (d *Desk) LoadState(ctx context.Context) (*State, error) {
 	pending := map[string]Suggestion{}
 	expired := map[string]Suggestion{}
 	var order []string
+	sent := newOrderBook()
 	for _, e := range evs {
+		sent.apply(e.Kind, e.Payload)
 		switch e.Kind {
 		case KindSuggestionCreated:
 			var s Suggestion
@@ -220,6 +224,7 @@ func (d *Desk) LoadState(ctx context.Context) (*State, error) {
 			st.Expired = append(st.Expired, s)
 		}
 	}
+	st.Working = sent.working()
 	return st, nil
 }
 
@@ -316,10 +321,14 @@ func (d *Desk) Propose(ctx context.Context, cycle string, r ProposeRequest) (*Su
 	now := d.now()
 	verdict := thorn.Check(cfg.Thorn, thorn.Request{
 		Stage: thorn.Propose, Symbol: r.Symbol, Side: r.Side, Qty: r.Qty, Price: ref,
-		Held: book.Held(r.Symbol), Cash: book.Cash, Equity: equity, DayPnL: d.dayPnL(ctx, equity),
+		Held: book.Held(r.Symbol), Cash: book.Cash - st.Reserved(), Equity: equity, DayPnL: d.dayPnL(ctx, equity),
 		Confidence: r.Confidence, SuggestionsToday: st.CreatedDays[now.In(calendar.Toronto).Format("2006-01-02")],
 		KillSwitch: st.KillSwitch,
 	})
+	if st.workingOn(r.Symbol) {
+		verdict.Allowed = false
+		verdict.Reasons = append(verdict.Reasons, "an order on "+r.Symbol+" is still working")
+	}
 	if !verdict.Allowed {
 		_, err := d.J.Append(ctx, KindSuggestionRejected, cycle, map[string]any{
 			"symbol": r.Symbol, "side": r.Side, "qty": r.Qty, "source": r.Source, "reasons": verdict.Reasons,
@@ -522,13 +531,21 @@ func (d *Desk) execute(ctx context.Context, s *Suggestion, now time.Time) (*port
 	equity := book.Equity(d.quotes(ctx, book))
 	v := thorn.Check(cfg.Thorn, thorn.Request{
 		Stage: thorn.Execute, Symbol: s.Symbol, Side: s.Side, Qty: s.Qty, Price: q.Price,
-		Held: book.Held(s.Symbol), Cash: book.Cash, Equity: equity, DayPnL: d.dayPnL(ctx, equity),
+		Held: book.Held(s.Symbol), Cash: book.Cash - st.Reserved(), Equity: equity, DayPnL: d.dayPnL(ctx, equity),
 		Confidence: s.Confidence, KillSwitch: st.KillSwitch,
 	})
 	if !v.Allowed {
 		return reject(v.Reasons...)
 	}
-	return d.submit(ctx, broker.Order{Book: portfolio.Strategy, Side: s.Side, Symbol: s.Symbol, Qty: s.Qty, SuggestionID: s.ID, Quote: q})
+	if st.workingOn(s.Symbol) {
+		return reject("an order on " + s.Symbol + " is still working")
+	}
+	limit := limitPrice(s.Side, s.RefPrice, s.BandPct)
+	// A real order may fill anywhere up to its limit: never spend past cash.
+	if cost := float64(s.Qty) * limit; s.Side == "buy" && !d.paperBroker() && cost > book.Cash-st.Reserved() {
+		return reject(fmt.Sprintf("order could cost %.2f at its limit, more than the free cash %.2f", cost, book.Cash-st.Reserved()))
+	}
+	return d.submit(ctx, broker.Order{Book: portfolio.Strategy, Side: s.Side, Symbol: s.Symbol, Qty: s.Qty, SuggestionID: s.ID, Quote: q, Limit: limit})
 }
 
 // ---- paper training: auto-execution (Tulip ADR 0005) ----
@@ -547,7 +564,9 @@ var ErrAutoExecute = errors.New("auto-execution is paper-only and for the rules'
 // claude-code) are refused, so a proposal can never approve itself. Same
 // single-use claim and execution checks as Approve; never in co-pilot mode.
 func (d *Desk) AutoExecute(ctx context.Context, id string) (*portfolio.Fill, error) {
-	if !d.AutoPaper || d.CoPilot() {
+	// broker-paper sends real orders to a paper account: not paper mode until
+	// ADR 0005 and AGENTS.md say so (plan step 7).
+	if !d.AutoPaper || d.CoPilot() || d.Mode == ModeBrokerPaper {
 		return nil, ErrAutoExecute
 	}
 	d.mu.Lock()

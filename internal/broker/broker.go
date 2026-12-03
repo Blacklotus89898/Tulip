@@ -14,6 +14,7 @@ type Order struct {
 	Qty                int
 	SuggestionID       string           // the broker's order reference
 	Quote              marketdata.Quote // the quote that passed the execution checks
+	Limit              float64          // worst acceptable price; Paper ignores it
 }
 
 // Ack is a broker's acceptance of an order.

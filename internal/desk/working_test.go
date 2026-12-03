@@ -1,0 +1,144 @@
+package desk
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/Blacklotus89898/Tulip/internal/portfolio"
+)
+
+func state(t *testing.T, h *harness) *State {
+	t.Helper()
+	st, err := h.d.LoadState(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func reconcile(t *testing.T, h *harness, want int, execs ...Execution) {
+	t.Helper()
+	if n, err := h.d.ReconcileOrders(context.Background(), execs); err != nil || n != want {
+		t.Fatalf("ReconcileOrders = %d, %v; want %d", n, err, want)
+	}
+}
+
+func TestWorkingOrderReservesCashAndBlocksItsSymbol(t *testing.T) {
+	h := newHarness(t)
+	s, _, err := approve(t, h, &fakeAsync{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := state(t, h)
+	if len(st.Working) != 1 || st.Working[0].ID != s.ID || st.Working[0].OrderID != "42" || st.Working[0].Limit != 51.5 {
+		t.Fatalf("working = %+v", st.Working)
+	}
+	if st.Reserved() != 5*51.5 {
+		t.Fatalf("reserved = %v", st.Reserved())
+	}
+	again, v, err := h.d.Propose(context.Background(), "c2", ProposeRequest{Rationale: testWhy, Symbol: "XIU.TO", Side: "buy", Qty: 1, Source: "claude-code"})
+	if err != nil || again != nil || v.Allowed {
+		t.Fatalf("a second order on a working symbol: %+v %+v %v", again, v, err)
+	}
+}
+
+func TestExecutionsMatchByOrderRefOnceUntilFilled(t *testing.T) {
+	h := newHarness(t)
+	f := &fakeAsync{}
+	s, _, err := approve(t, h, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := Execution{ID: "a.01.01", OrderRef: s.ID, Symbol: "XIU.TO", Side: "buy", Qty: 2, Price: 50.1, Fee: 1, At: *h.now}
+	reconcile(t, h, 1, part, part)
+	if st := state(t, h); len(st.Working) != 1 || st.Working[0].Filled != 2 || st.Reserved() != 3*51.5 {
+		t.Fatalf("after a partial fill: %+v", st.Working)
+	}
+	// No order reference: the broker's order id still identifies it.
+	rest := Execution{ID: "b.01.01", OrderID: "42", Symbol: "XIU.TO", Side: "buy", Qty: 3, Price: 50.2, At: *h.now}
+	reconcile(t, h, 1, part, rest)
+	st := state(t, h)
+	if len(st.Working) != 0 || st.Books[portfolio.Strategy].Held("XIU.TO") != 5 {
+		t.Fatalf("after the full fill: %+v", st)
+	}
+	reconcile(t, h, 0, part, rest)
+}
+
+// The spike's currency conversion, and any hand-placed trade, stay out of the book.
+func TestForeignExecutionIsAManualTrade(t *testing.T) {
+	h := newHarness(t)
+	e := Execution{ID: "fx.01.01", OrderRef: "tulip-spike-fx", Symbol: "USD", Side: "buy", Qty: 10000, Price: 1.43}
+	reconcile(t, h, 1, e)
+	reconcile(t, h, 0, e)
+	if len(kinds(t, h, KindManualTrade)) != 1 || len(kinds(t, h, portfolio.KindFill)) != 0 {
+		t.Fatal("want one manual trade and no fill")
+	}
+}
+
+func TestCorrectionIsJournaledNotBookedTwice(t *testing.T) {
+	h := newHarness(t)
+	s, _, err := approve(t, h, &fakeAsync{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Execution{ID: "a.01.01", OrderRef: s.ID, Symbol: "XIU.TO", Side: "buy", Qty: 5, Price: 50.1}
+	reconcile(t, h, 1, e)
+	e.ID, e.Price = "a.01.02", 50.2
+	reconcile(t, h, 1, e)
+	reconcile(t, h, 0, e)
+	if len(kinds(t, h, portfolio.KindFill)) != 1 || len(kinds(t, h, KindExecutionCorrection)) != 1 {
+		t.Fatal("a correction must not add a second fill")
+	}
+}
+
+func TestCloseOrderReleasesAndALateFillIsStillBooked(t *testing.T) {
+	h := newHarness(t)
+	s, _, err := approve(t, h, &fakeAsync{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := h.d.CloseOrder(ctx, s.ID, portfolio.KindFill, ""); err == nil {
+		t.Fatal("only closing kinds are allowed")
+	}
+	if err := h.d.CloseOrder(ctx, s.ID, KindOrderExpired, "session closed"); err != nil {
+		t.Fatal(err)
+	}
+	if st := state(t, h); len(st.Working) != 0 || st.Reserved() != 0 {
+		t.Fatalf("still working: %+v", st.Working)
+	}
+	reconcile(t, h, 1, Execution{ID: "late.01.01", OrderRef: s.ID, Symbol: "XIU.TO", Side: "buy", Qty: 1, Price: 50})
+	if state(t, h).Books[portfolio.Strategy].Held("XIU.TO") != 1 {
+		t.Fatal("a late fill happened and must be booked")
+	}
+}
+
+func TestRealBuyMustFitTheCashAtItsLimit(t *testing.T) {
+	h := newHarness(t)
+	h.d.Cfg.InitialCash = 10000
+	f := &fakeAsync{}
+	h.d.Broker = f
+	s := h.proposeBuy(t, 5) // 250 at the quote, 257.50 at the limit
+	if _, err := h.d.J.Append(context.Background(), portfolio.KindFill, "", portfolio.Fill{
+		Book: portfolio.Strategy, Symbol: "ZAG.TO", Side: "buy", Qty: 1, Price: 9745}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.d.Approve(context.Background(), s.ID, s.Hash, pass, who); err == nil || len(f.orders) != 0 {
+		t.Fatalf("err=%v orders=%d", err, len(f.orders))
+	}
+}
+
+func TestBrokerPaperNeverAutoExecutes(t *testing.T) {
+	h := newHarness(t)
+	f := &fakeAsync{}
+	h.d.Broker, h.d.AutoPaper, h.d.Mode = f, true, ModeBrokerPaper
+	s := h.proposeBuy(t, 5)
+	if _, err := h.d.AutoExecute(context.Background(), s.ID); !errors.Is(err, ErrAutoExecute) || len(f.orders) != 0 {
+		t.Fatalf("err=%v orders=%d", err, len(f.orders))
+	}
+	h.d.Mode = ModePaper
+	if h.d.Validate() == nil {
+		t.Fatal("paper mode must refuse a real broker")
+	}
+}

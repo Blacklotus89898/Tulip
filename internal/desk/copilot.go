@@ -70,6 +70,8 @@ func (d *Desk) Validate() error {
 		return errors.New("copilot mode needs an account source")
 	case d.Mode != ModeCoPilot && d.Account != nil:
 		return fmt.Errorf("an account source needs copilot mode, not %q", d.Mode)
+	case d.Mode == ModePaper && !d.paperBroker():
+		return errors.New("paper mode cannot have a real broker")
 	case d.Mode == ModeBrokerPaper:
 		return errors.New("broker-paper mode is not implemented yet (ADR 0006 plan step 4)")
 	}
@@ -154,14 +156,15 @@ func (d *Desk) SizingBook(ctx context.Context, cycle string) (*portfolio.Book, f
 
 // Execution is a broker fill, broker-agnostic.
 type Execution struct {
-	ID      string
-	OrderID string
-	Symbol  string
-	Side    string // buy | sell (other sides are journaled as manual trades)
-	Qty     float64
-	Price   float64
-	Fee     float64
-	At      time.Time
+	ID       string
+	OrderID  string
+	OrderRef string // order-placing desks: the suggestion id sent with the order
+	Symbol   string
+	Side     string // buy | sell (other sides are journaled as manual trades)
+	Qty      float64
+	Price    float64
+	Fee      float64
+	At       time.Time
 }
 
 // OrderFill is one order's aggregated, newly seen fills.

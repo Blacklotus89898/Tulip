@@ -77,6 +77,13 @@ Also step 4: async fills through `Reconcile`, matched by order reference.
   `order.expired`, `order.lost`.
 
 ## Step 4: IBKR broker (`feat(ibkr): broker over IB Gateway (ADR 0006)`)
+Split in two PRs. **4a (desk side, no IBKR code):** working orders, cash
+reservation, one order per symbol, execution matching by orderRef then broker
+order id, `broker-paper` refused by auto-execute. **4b:** everything that talks
+to the Gateway, plus: apply or page on `broker.execution_correction` (4a only
+journals it), pass fees in USD only, size from USD cash, ignore `CASH`
+positions, call `CloseOrder` for cancelled, expired and lost orders.
+
 - Go 1.25 -> 1.26 in `go.mod` and the Dockerfile (same PR); `scmhub/ibapi` pinned.
 - `internal/ibkr`: a Tulip-owned `Conn` interface holding exactly the §5
   subset, an adapter over scmhub/ibapi, and a fake `Conn` for tests.

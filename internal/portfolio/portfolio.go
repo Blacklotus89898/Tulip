@@ -41,6 +41,7 @@ type Fill struct {
 	QuoteTime    string  `json:"quote_time"`
 	Fee          float64 `json:"fee"`
 	SuggestionID string  `json:"suggestion_id,omitempty"`
+	ExecID       string  `json:"exec_id,omitempty"` // broker executions only
 }
 
 // Position is a whole-share holding.
