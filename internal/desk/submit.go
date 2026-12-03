@@ -39,7 +39,11 @@ func (d *Desk) submit(ctx context.Context, o broker.Order) (*portfolio.Fill, err
 	if d.Broker != nil {
 		b = d.Broker
 	}
-	_, paper := b.(broker.Paper)
+	paper := false
+	switch b.(type) {
+	case broker.Paper, *broker.Paper:
+		paper = true
+	}
 	// Once the order may be out, a cancelled request must not stop the journal.
 	jctx := context.WithoutCancel(ctx)
 	if !paper { // write-ahead: a crash after this is found by reconciliation
@@ -61,8 +65,13 @@ func (d *Desk) submit(ctx context.Context, o broker.Order) (*portfolio.Fill, err
 		return nil, fmt.Errorf("order outcome unknown, check the broker: %w", err)
 	}
 	if !paper {
-		_, err := d.J.Append(jctx, KindOrderSubmitted, "", map[string]string{"id": o.SuggestionID, "order_id": ack.OrderID})
-		return nil, err
+		if _, err := d.J.Append(jctx, KindOrderSubmitted, "", map[string]string{"id": o.SuggestionID, "order_id": ack.OrderID}); err != nil {
+			return nil, err
+		}
+		if ack.Fill != nil { // never drop a fill silently
+			return nil, fmt.Errorf("order %s: a broker fill must arrive by reconciliation", ack.OrderID)
+		}
+		return nil, nil
 	}
 	if _, err := d.J.Append(ctx, portfolio.KindFill, "", ack.Fill); err != nil {
 		return nil, err

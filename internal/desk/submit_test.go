@@ -89,3 +89,14 @@ func TestBenchmarkNeverReachesTheBroker(t *testing.T) {
 		t.Fatalf("fill=%v err=%v orders=%d", fill, err, len(f.orders))
 	}
 }
+
+// A *Paper is still paper: it must fill, not be treated as a real broker.
+func TestPointerPaperFills(t *testing.T) {
+	h := newHarness(t)
+	h.d.Broker = &broker.Paper{}
+	s := h.proposeBuy(t, 5)
+	fill, err := h.d.Approve(context.Background(), s.ID, s.Hash, pass, who)
+	if err != nil || fill == nil || len(kinds(t, h, KindOrderSubmitting)) != 0 {
+		t.Fatalf("fill=%v err=%v", fill, err)
+	}
+}
