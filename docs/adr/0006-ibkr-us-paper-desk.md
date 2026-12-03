@@ -394,3 +394,18 @@ Code: branch `spike/ibkr`, not merged.
 - The Canadian-listing guard, order precautions, Flex Web Service backstop.
 - Whether a first login asks for 2FA.
 - Gateway memory and CPU during a cycle; our own image build.
+
+## Amendment 2026-12-03: how the broker desk keeps its books (step 5)
+
+- The `broker-paper` US desk starts a **fresh journal** (`tulip-us-ibkr.db`;
+  operator decision). Simulated and broker fills never share a record. Its
+  shadow books start again.
+- It trades the journal's own book, limited by the account: cash is the
+  smaller of the book's and the account's USD cash, and the account must hold
+  exactly what the book says, or nothing is proposed (`broker.mismatch`).
+  This is stricter than §5's "sizing comes from the account".
+- The broker refuses a buy above free USD cash and a sell above the holding.
+- An order the broker no longer shows after its session is `order.lost` and
+  the operator is paged.
+- Orders on this desk still need the operator's approval. Auto-execute waits
+  for the step 7 wording.

@@ -249,7 +249,7 @@ func (d *Desk) EnsureFunded(ctx context.Context) error {
 // dayPnL is today's change in the strategy book's equity since its first mark
 // of the day (0 if not marked yet today).
 func (d *Desk) dayPnL(ctx context.Context, equity float64) float64 {
-	if d.CoPilot() {
+	if d.Account != nil {
 		return d.brokerDayPnL(ctx, equity)
 	}
 	evs, err := d.J.ByKinds(ctx, KindMark)
@@ -527,8 +527,10 @@ func (d *Desk) execute(ctx context.Context, s *Suggestion, now time.Time) (*port
 	if err != nil {
 		return reject("state: " + err.Error())
 	}
-	book := st.Books[portfolio.Strategy]
-	equity := book.Equity(d.quotes(ctx, book))
+	book, equity, err := d.sizingBook(ctx, "", st)
+	if err != nil {
+		return reject(err.Error())
+	}
 	v := thorn.Check(cfg.Thorn, thorn.Request{
 		Stage: thorn.Execute, Symbol: s.Symbol, Side: s.Side, Qty: s.Qty, Price: q.Price,
 		Held: book.Held(s.Symbol), Cash: book.Cash - st.Reserved(), Equity: equity, DayPnL: d.dayPnL(ctx, equity),

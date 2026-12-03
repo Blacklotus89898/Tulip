@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Blacklotus89898/Tulip/internal/portfolio"
 )
@@ -111,6 +112,45 @@ func (b *orderBook) working() []WorkingOrder {
 		}
 	}
 	return out
+}
+
+// MaxOrderID is the highest broker order id journaled, so a new session can
+// number above it.
+func (d *Desk) MaxOrderID(ctx context.Context) (int64, error) {
+	evs, err := d.J.ByKinds(ctx, KindOrderSubmitted)
+	if err != nil {
+		return 0, err
+	}
+	var top int64
+	for _, e := range evs {
+		var p struct {
+			OrderID string `json:"order_id"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil {
+			if n, err := strconv.ParseInt(p.OrderID, 10, 64); err == nil {
+				top = max(top, n)
+			}
+		}
+	}
+	return top, nil
+}
+
+// SentAt is when each order was first journaled as being sent.
+func (d *Desk) SentAt(ctx context.Context) (map[string]time.Time, error) {
+	evs, err := d.J.ByKinds(ctx, KindOrderSubmitting)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]time.Time{}
+	for _, e := range evs {
+		var p struct {
+			ID string `json:"id"`
+		}
+		if at, err := time.Parse(time.RFC3339Nano, e.TS); err == nil && json.Unmarshal(e.Payload, &p) == nil {
+			out[p.ID] = at
+		}
+	}
+	return out, nil
 }
 
 // CloseOrder ends a working order that will fill no further: cancelled,

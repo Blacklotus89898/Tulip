@@ -48,7 +48,7 @@ type Mode string
 const (
 	ModePaper       Mode = ""             // synthetic fills; the zero value
 	ModeCoPilot     Mode = "copilot"      // reads one real Questrade account; the operator trades
-	ModeBrokerPaper Mode = "broker-paper" // reserved for the IBKR paper desk; no broker code yet
+	ModeBrokerPaper Mode = "broker-paper" // Tulip places orders on an IBKR paper account
 )
 
 // ParseMode maps the TULIP_*_MODE strings to a Mode; "paper" and "" are paper.
@@ -58,22 +58,29 @@ func ParseMode(s string) (Mode, error) {
 		return ModePaper, nil
 	case string(ModeCoPilot):
 		return ModeCoPilot, nil
+	case string(ModeBrokerPaper):
+		return ModeBrokerPaper, nil
 	}
 	return ModePaper, fmt.Errorf("unknown desk mode %q", s)
 }
 
-// Validate refuses a desk whose mode and account disagree: a Questrade
-// account only ever belongs to a co-pilot desk, and a co-pilot desk needs it.
+// Validate refuses a desk whose mode, broker and account disagree. An
+// order-placing desk is never a TSX one: IBKR Canada forbids API orders on
+// Canadian exchanges (ADR 0006 §4).
 func (d *Desk) Validate() error {
 	switch {
 	case d.Mode == ModeCoPilot && d.Account == nil:
 		return errors.New("copilot mode needs an account source")
-	case d.Mode != ModeCoPilot && d.Account != nil:
-		return fmt.Errorf("an account source needs copilot mode, not %q", d.Mode)
+	case d.Mode == ModePaper && d.Account != nil:
+		return errors.New("paper mode has no account source")
+	case d.Mode == ModeCoPilot && !d.paperBroker():
+		return errors.New("copilot mode cannot have a broker")
 	case d.Mode == ModePaper && !d.paperBroker():
 		return errors.New("paper mode cannot have a real broker")
-	case d.Mode == ModeBrokerPaper:
-		return errors.New("broker-paper mode is not implemented yet (ADR 0006 plan step 4)")
+	case d.Mode == ModeBrokerPaper && (d.paperBroker() || d.Account == nil):
+		return errors.New("broker-paper mode needs a broker and an account source")
+	case d.Mode == ModeBrokerPaper && d.Cal != calendar.NYSE:
+		return errors.New("broker-paper mode is only for the NYSE desk")
 	}
 	return nil
 }
@@ -99,6 +106,9 @@ func (d *Desk) sizingBook(ctx context.Context, cycle string, st *State) (*portfo
 		_, _ = d.J.Append(ctx, KindBrokerUnavailable, cycle, map[string]string{"error": err.Error()})
 		return nil, 0, fmt.Errorf("account snapshot unavailable — proposing nothing: %w", err)
 	}
+	if d.Mode == ModeBrokerPaper {
+		return d.brokerPaperBook(ctx, cycle, st, snap)
+	}
 	b := &portfolio.Book{Name: "questrade", Funded: true, Cash: snap.Cash, Positions: map[string]portfolio.Position{}}
 	for sym, q := range snap.Held {
 		if q > 0 {
@@ -107,6 +117,30 @@ func (d *Desk) sizingBook(ctx context.Context, cycle string, st *State) (*portfo
 	}
 	d.markBroker(ctx, snap.Equity)
 	return b, snap.Equity, nil
+}
+
+// KindMismatch records that the account and the desk's book disagree.
+const KindMismatch = "broker.mismatch"
+
+// brokerPaperBook is the desk's own book, limited by the account: it spends no
+// more than the smaller of its cash and the account's USD cash, and it needs
+// the account to hold exactly what the book says. Otherwise something happened
+// that the journal does not know, and nothing is proposed.
+func (d *Desk) brokerPaperBook(ctx context.Context, cycle string, st *State, snap *Snapshot) (*portfolio.Book, float64, error) {
+	own := st.Books[portfolio.Strategy]
+	if len(st.Working) == 0 { // while an order works, fills may be on their way
+		for _, sym := range d.cfg().Thorn.Allowlist {
+			if own.Held(sym) != snap.Held[sym] {
+				_, _ = d.J.Append(ctx, KindMismatch, cycle, map[string]any{"symbol": sym, "book": own.Held(sym), "account": snap.Held[sym]})
+				return nil, 0, fmt.Errorf("account holds %d %s, the journal says %d — proposing nothing", snap.Held[sym], sym, own.Held(sym))
+			}
+		}
+	}
+	b := *own
+	b.Cash = math.Min(own.Cash, snap.Cash)
+	equity := b.Equity(d.quotes(ctx, &b))
+	d.markBroker(ctx, equity)
+	return &b, equity, nil
 }
 
 // markBroker journals the account's equity once per Toronto day: the base of

@@ -154,3 +154,17 @@ func TestBrokerPaperNeverAutoExecutes(t *testing.T) {
 		t.Fatal("paper mode must refuse a real broker")
 	}
 }
+
+func TestBrokerPaperSizesFromTheAccountAndStopsOnMismatch(t *testing.T) {
+	h := newHarness(t)
+	acct := &fakeAccount{snap: &Snapshot{Cash: 200, Held: map[string]int{}}}
+	h.d.Mode, h.d.Broker, h.d.Account = ModeBrokerPaper, &fakeAsync{}, acct
+	b, _, err := h.d.SizingBook(context.Background(), "c")
+	if err != nil || b.Cash != 200 {
+		t.Fatalf("cash is the smaller of book and account: %+v %v", b, err)
+	}
+	acct.snap.Held = map[string]int{"XIU.TO": 2}
+	if _, _, err := h.d.SizingBook(context.Background(), "c"); err == nil || len(kinds(t, h, KindMismatch)) != 1 {
+		t.Fatalf("holdings the journal does not know: %v", err)
+	}
+}

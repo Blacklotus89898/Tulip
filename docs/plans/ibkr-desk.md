@@ -110,6 +110,11 @@ paper Gateway on 2026-12-03, and so did a 1-share order with its sync.** Moved t
 - Metrics: `tulip_broker_connected{desk="us"}`, submit/fill counters,
   reconnects. Nothing secret in logs, journal, metrics or ntfy.
 
+**Before step 6/7:** the paper account must hold none of IVV, EFA, IEF (spike
+leftovers cause `broker.mismatch`). The Homelab change that sets
+`TULIP_US_MODE=broker-paper` must remove `TULIP_US_AUTOEXECUTE` in the same
+commit, or the service exits at start and takes the TSX desk with it.
+
 ## Step 5: schedule and alerts (`feat(loop): us desk end-of-day reconcile`)
 - End-of-day reconcile after 16:00 ET, finished well before the 23:30 ET
   Gateway restart (A5).

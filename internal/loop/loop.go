@@ -53,6 +53,10 @@ type Loop struct {
 	// Report sends the monthly scorecard push (title, body); nil = off.
 	Report func(ctx context.Context, title, body string) error
 
+	// Sync, when set, brings the journal up to date with the broker before a
+	// cycle may propose. A failure means no proposals this cycle.
+	Sync func(ctx context.Context) error
+
 	cycleMu sync.Mutex // the schedule and MCP cycle_run must not interleave
 	Log     *slog.Logger
 	Now     func() time.Time
@@ -115,6 +119,13 @@ func (l *Loop) Cycle(ctx context.Context, trigger string) (Result, error) {
 	if l.Shadow != nil {
 		// After the live strategy (deferred), sharing its history fetches.
 		defer l.shadowCycle(ctx, cycle, hist)
+	}
+	if l.Sync != nil {
+		if err := l.Sync(ctx); err != nil {
+			_, _ = j.Append(ctx, desk.KindBrokerUnavailable, cycle, map[string]string{"error": err.Error()})
+			res.Unavailable = append(res.Unavailable, "broker")
+			return res, nil
+		}
 	}
 	if l.Allocator != nil {
 		return res, l.rebalance(ctx, cycle, hist, &res)

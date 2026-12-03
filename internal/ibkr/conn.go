@@ -41,6 +41,7 @@ type OrderState struct {
 	OrderID, PermID int64
 	Ref, Status     string
 	Filled          float64
+	OpenBuy         float64 // value an unfinished buy may still spend, at its limit
 }
 
 // Execution is one fill as IBKR reports it.
