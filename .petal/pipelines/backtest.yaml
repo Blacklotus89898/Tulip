@@ -49,8 +49,10 @@ steps:
         done
         "$@"
       }
-      retry ./bin/tulip backtest -compare -commission-alt "$PARAM_COMMISSION" \
-        -cache data/history-4etf | tee reports/4etf.txt
+      # tee inside the retried unit: each attempt rewrites the report
+      compare() { ./bin/tulip backtest -compare -commission-alt "$PARAM_COMMISSION" \
+        -cache data/history-4etf | tee reports/4etf.txt; }
+      retry compare
 
   - name: compare-xiu-xbb
     image: golang:1.26-alpine
@@ -67,8 +69,10 @@ steps:
         done
         "$@"
       }
-      retry ./bin/tulip backtest -compare -symbols XIU.TO,XBB.TO -commission-alt "$PARAM_COMMISSION" \
-        -cache data/history-xiu-xbb | tee reports/xiu-xbb.txt
+      # tee inside the retried unit: each attempt rewrites the report
+      compare() { ./bin/tulip backtest -compare -symbols XIU.TO,XBB.TO -commission-alt "$PARAM_COMMISSION" \
+        -cache data/history-xiu-xbb | tee reports/xiu-xbb.txt; }
+      retry compare
 
   - name: summary
     image: alpine:3.21
