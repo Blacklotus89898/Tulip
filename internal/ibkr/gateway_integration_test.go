@@ -14,7 +14,7 @@ import (
 func TestIntegrationReadOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	g, err := Dial(ctx, "127.0.0.1", 4002, 8, 0)
+	g, err := Dial(ctx, "127.0.0.1", 4002, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,10 +26,23 @@ func TestIntegrationReadOnly(t *testing.T) {
 	if _, err := g.Orders(ctx); err != nil {
 		t.Fatal("orders:", err)
 	}
-	if _, err := g.Executions(ctx); err != nil {
+	execs, err := g.Executions(ctx)
+	if err != nil {
 		t.Fatal("executions:", err)
 	}
-	if _, err := g.Account(ctx); err != nil {
+	t.Logf("%d executions today", len(execs)) // 0 proves nothing about parsing
+	for _, e := range execs {
+		if e.At.IsZero() || e.FeeCurrency == "" {
+			t.Errorf("execution without a parsed time or a fee")
+		}
+	}
+	a, err := g.Account(ctx)
+	if err != nil {
 		t.Fatal("account:", err)
+	}
+	h := a.Holdings([]string{"IVV", "EFA", "IEF", "USD"})
+	// As the spike left the account: USD cash, some IVV, currency "positions".
+	if a.USDCash <= 0 || h["IVV"] < 1 || h["USD"] != 0 {
+		t.Errorf("unexpected account shape: cash>0=%v positions=%d holdings=%d", a.USDCash > 0, len(a.Positions), len(h))
 	}
 }

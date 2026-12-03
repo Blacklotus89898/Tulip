@@ -81,13 +81,17 @@ Split in two PRs. **4a (desk side, no IBKR code):** working orders, cash
 reservation, one order per symbol, execution matching by orderRef then permId
 (never the order id, which restarts at 1), `broker-paper` refused by
 auto-execute. **4b:** everything that talks to the Gateway, plus:
-- apply or page on `broker.execution_correction` (4a only journals it);
-- pass fees in USD only, size from USD cash, ignore `CASH` positions;
-- call `CloseOrder` for cancelled, expired and lost orders;
-- allocate order ids above the highest journaled one, since the Gateway can
-  restart them at 1 (error 103);
-- map execution sides `BOT`/`SLD` to `buy`/`sell`;
-- bump Go in `ci.yaml` and `build-image.yaml` too.
+- reconnect before a submit or sync, with a gap between attempts.
+
+**4b is built (`internal/ibkr`) but not wired and not yet run against a
+Gateway.** Moved to step 5:
+- wiring in `main.go` (`Validate` still refuses `broker-paper`);
+- sizing the desk from `Account()` USD cash and holdings (only the read exists);
+- computing the lowest allowed order id from the journal;
+- reconciling the whole desk after a reconnect;
+- closing expired and lost orders;
+- alerting on `broker.execution_correction`;
+- metrics.
 
 - Go 1.25 -> 1.26 in `go.mod` and the Dockerfile (same PR); `scmhub/ibapi` pinned.
 - `internal/ibkr`: a Tulip-owned `Conn` interface holding exactly the §5

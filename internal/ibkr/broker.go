@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Blacklotus89898/Tulip/internal/broker"
@@ -20,10 +21,48 @@ var usExchanges = map[string]bool{"ARCA": true, "NASDAQ": true, "NYSE": true, "B
 // execution without one.
 const feeWait = 5 * time.Minute
 
-// Broker places orders over a Conn.
+// redialGap is the shortest time between two dial attempts.
+const redialGap = 30 * time.Second
+
+// Broker places orders over a Conn, dialing again when the session is gone
+// (the Gateway restarts every night).
 type Broker struct {
-	Conn Conn
+	Dial func(ctx context.Context) (Conn, error)
 	Now  func() time.Time
+
+	mu   sync.Mutex
+	conn Conn
+	last time.Time // last dial attempt
+}
+
+func (b *Broker) now() time.Time {
+	if b.Now != nil {
+		return b.Now()
+	}
+	return time.Now()
+}
+
+// session returns a usable Conn, dialing if needed.
+func (b *Broker) session(ctx context.Context) (Conn, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.conn != nil {
+		if b.conn.Alive() {
+			return b.conn, nil
+		}
+		_ = b.conn.Close()
+		b.conn = nil
+	}
+	if !b.last.IsZero() && b.now().Sub(b.last) < redialGap {
+		return nil, fmt.Errorf("no Gateway session; next attempt in %s", redialGap-b.now().Sub(b.last))
+	}
+	b.last = b.now()
+	c, err := b.Dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.conn = c
+	return c, nil
 }
 
 var _ broker.Broker = (*Broker)(nil)
@@ -37,7 +76,11 @@ func (b *Broker) Submit(ctx context.Context, o broker.Order) (broker.Ack, error)
 	if o.SuggestionID == "" || o.Qty < 1 || o.Limit <= 0 || (o.Side != "buy" && o.Side != "sell") {
 		return broker.Ack{}, notSent("invalid order: %s %d %s, limit %.2f", o.Side, o.Qty, o.Symbol, o.Limit)
 	}
-	c, err := b.Conn.Contract(ctx, o.Symbol)
+	conn, err := b.session(ctx)
+	if err != nil {
+		return broker.Ack{}, notSent("%v", err)
+	}
+	c, err := conn.Contract(ctx, o.Symbol)
 	if err != nil {
 		return broker.Ack{}, notSent("contract %s: %v", o.Symbol, err)
 	}
@@ -45,7 +88,7 @@ func (b *Broker) Submit(ctx context.Context, o broker.Order) (broker.Ack, error)
 		return broker.Ack{}, notSent("%s is not a US listing (%s %s %s)", o.Symbol, c.Symbol, c.Currency, c.PrimaryExchange)
 	}
 	// Already there? A failed look is not "no": send nothing.
-	orders, err := b.Conn.Orders(ctx)
+	orders, err := conn.Orders(ctx)
 	if err != nil {
 		return broker.Ack{}, notSent("cannot check for an earlier order: %v", err)
 	}
@@ -54,7 +97,7 @@ func (b *Broker) Submit(ctx context.Context, o broker.Order) (broker.Ack, error)
 			return ack(s.OrderID, s.PermID), nil
 		}
 	}
-	execs, err := b.Conn.Executions(ctx)
+	execs, err := conn.Executions(ctx)
 	if err != nil {
 		return broker.Ack{}, notSent("cannot check for an earlier fill: %v", err)
 	}
@@ -63,7 +106,7 @@ func (b *Broker) Submit(ctx context.Context, o broker.Order) (broker.Ack, error)
 			return ack(e.OrderID, e.PermID), nil
 		}
 	}
-	orderID, permID, err := b.Conn.Place(ctx, LimitOrder{Ref: o.SuggestionID, Symbol: o.Symbol, Side: o.Side, Qty: o.Qty, Limit: o.Limit})
+	orderID, permID, err := conn.Place(ctx, LimitOrder{Ref: o.SuggestionID, Symbol: o.Symbol, Side: o.Side, Qty: o.Qty, Limit: o.Limit})
 	if err != nil {
 		return broker.Ack{}, err
 	}
@@ -94,18 +137,19 @@ type SyncResult struct {
 // executions.
 func (b *Broker) Sync(ctx context.Context, d *desk.Desk) (SyncResult, error) {
 	var r SyncResult
-	orders, err := b.Conn.Orders(ctx)
+	conn, err := b.session(ctx)
 	if err != nil {
 		return r, err
 	}
-	execs, err := b.Conn.Executions(ctx)
+	orders, err := conn.Orders(ctx)
 	if err != nil {
 		return r, err
 	}
-	now := time.Now()
-	if b.Now != nil {
-		now = b.Now()
+	execs, err := conn.Executions(ctx)
+	if err != nil {
+		return r, err
 	}
+	now := b.now()
 	var out []desk.Execution
 	for _, e := range execs {
 		if e.FeeCurrency == "" && now.Sub(e.At) < feeWait {

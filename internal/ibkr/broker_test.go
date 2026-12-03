@@ -19,12 +19,21 @@ type fake struct {
 	execs    []Execution
 	placed   []LimitOrder
 	lookErr  error
+	placeErr error
+	dead     bool
+}
+
+func (f *fake) Alive() bool  { return !f.dead }
+func (f *fake) Close() error { return nil }
+
+func over(f *fake) *Broker {
+	return &Broker{Dial: func(context.Context) (Conn, error) { return f, nil }}
 }
 
 func (f *fake) Contract(context.Context, string) (Contract, error) { return f.contract, nil }
 func (f *fake) Place(_ context.Context, o LimitOrder) (int64, int64, error) {
 	f.placed = append(f.placed, o)
-	return 7, 9001, nil
+	return 7, 9001, f.placeErr
 }
 func (f *fake) Orders(context.Context) ([]OrderState, error)    { return f.orders, f.lookErr }
 func (f *fake) Executions(context.Context) ([]Execution, error) { return f.execs, f.lookErr }
@@ -36,7 +45,7 @@ var order = broker.Order{SuggestionID: "sug_1", Symbol: "IVV", Side: "buy", Qty:
 
 func TestSubmitSendsOnce(t *testing.T) {
 	f := &fake{contract: ivv}
-	b := &Broker{Conn: f}
+	b := over(f)
 	a, err := b.Submit(context.Background(), order)
 	if err != nil || a.OrderID != "7" || a.PermID != "9001" || len(f.placed) != 1 || f.placed[0].Ref != "sug_1" {
 		t.Fatalf("ack=%+v err=%v placed=%+v", a, err, f.placed)
@@ -58,12 +67,13 @@ func TestSubmitRefusals(t *testing.T) {
 		f *fake
 		o broker.Order
 	}{
+		"canadian symbol":  {&fake{contract: Contract{Symbol: "XIU", Currency: "CAD", PrimaryExchange: "TSE"}}, broker.Order{SuggestionID: "s", Symbol: "XIU.TO", Side: "buy", Qty: 1, Limit: 40}},
 		"canadian listing": {&fake{contract: Contract{Symbol: "IVV", Currency: "CAD", PrimaryExchange: "TSE"}}, order},
 		"usd on the TSX":   {&fake{contract: Contract{Symbol: "IVV", Currency: "USD", PrimaryExchange: "TSE"}}, order},
 		"no market orders": {&fake{contract: ivv}, noLimit},
 		"cannot check":     {&fake{contract: ivv, lookErr: errors.New("timeout")}, order},
 	} {
-		_, err := (&Broker{Conn: c.f}).Submit(context.Background(), c.o)
+		_, err := over(c.f).Submit(context.Background(), c.o)
 		if !errors.Is(err, broker.ErrNotSent) || len(c.f.placed) != 0 {
 			t.Errorf("%s: err=%v placed=%d", name, err, len(c.f.placed))
 		}
@@ -111,7 +121,8 @@ func TestSyncBooksFillsWithTheirFee(t *testing.T) {
 	e := Execution{ID: "a.01.01", PermID: 9001, Ref: "sug_1", Symbol: "IVV", SecType: "STK", Currency: "USD", Side: "BOT", Shares: 2, Price: 739, At: at}
 	fx := Execution{ID: "fx.01.01", Ref: "sug_1", Symbol: "USD", SecType: "CASH", Currency: "CAD", Side: "BOT", Shares: 10000, Price: 1.43, At: at, Fee: 2.85, FeeCurrency: "CAD"}
 	f := &fake{execs: []Execution{e, fx}, orders: []OrderState{{Ref: "sug_1", PermID: 9001, Status: "Filled", Filled: 2}}}
-	b := &Broker{Conn: f, Now: func() time.Time { return at.Add(time.Minute) }}
+	b := over(f)
+	b.Now = func() time.Time { return at.Add(time.Minute) }
 
 	r, err := b.Sync(context.Background(), d)
 	if err != nil || r.Booked != 1 || len(load(t, d).Working) != 1 {
@@ -129,7 +140,7 @@ func TestSyncBooksFillsWithTheirFee(t *testing.T) {
 func TestSyncClosesCancelledAndKeepsUnfound(t *testing.T) {
 	d := working(t)
 	f := &fake{}
-	b := &Broker{Conn: f}
+	b := over(f)
 	r, err := b.Sync(context.Background(), d)
 	if err != nil || len(r.Unfound) != 1 || len(load(t, d).Working) != 1 {
 		t.Fatalf("an order the broker does not show stays working: %+v %v", r, err)
@@ -155,5 +166,42 @@ func TestHoldingsIgnoreCurrencies(t *testing.T) {
 	}}
 	if h := a.Holdings([]string{"IVV", "EFA", "IEF", "USD"}); len(h) != 1 || h["IVV"] != 1 {
 		t.Fatalf("%v", h)
+	}
+}
+
+func TestRedialsADeadSession(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	old, fresh := &fake{contract: ivv}, &fake{contract: ivv}
+	next, dialErr := old, error(nil)
+	b := &Broker{Now: func() time.Time { return now }, Dial: func(context.Context) (Conn, error) { return next, dialErr }}
+	ctx := context.Background()
+	if _, err := b.Submit(ctx, order); err != nil {
+		t.Fatal(err)
+	}
+	old.dead, dialErr = true, errors.New("gateway restarting")
+	now = now.Add(time.Minute)
+	if _, err := b.Submit(ctx, order); !errors.Is(err, broker.ErrNotSent) {
+		t.Fatalf("a failed dial sends nothing: %v", err)
+	}
+	next, dialErr = fresh, nil
+	if _, err := b.Submit(ctx, order); !errors.Is(err, broker.ErrNotSent) {
+		t.Fatalf("no dial inside the gap: %v", err)
+	}
+	now = now.Add(time.Minute)
+	if _, err := b.Submit(ctx, order); err != nil || len(fresh.placed) != 1 || len(old.placed) != 1 {
+		t.Fatalf("err=%v fresh=%d old=%d", err, len(fresh.placed), len(old.placed))
+	}
+}
+
+func TestPlaceTimeoutStaysUnknown(t *testing.T) {
+	_, err := over(&fake{contract: ivv, placeErr: context.DeadlineExceeded}).Submit(context.Background(), order)
+	if err == nil || errors.Is(err, broker.ErrNotSent) {
+		t.Fatalf("a timeout must not read as not sent: %v", err)
+	}
+}
+
+func TestSoldMapsToSell(t *testing.T) {
+	if e := toDesk(Execution{Symbol: "IVV", SecType: "STK", Currency: "USD", Side: "SLD"}); e.Side != "sell" || e.Symbol != "IVV" {
+		t.Fatalf("%+v", e)
 	}
 }

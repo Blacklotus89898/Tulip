@@ -19,7 +19,7 @@ var errDead = errors.New("gateway session is not usable: dial again")
 
 // Gateway is Conn over scmhub/ibapi. One request runs at a time. A request
 // that times out kills the session, so a late answer can never be read as
-// the next one's. It does not reconnect: the owner dials again.
+// the next one's. It does not reconnect itself: Broker dials again.
 type Gateway struct {
 	ibapi.Wrapper // callbacks Tulip ignores
 	c             *ibapi.EClient
@@ -47,12 +47,12 @@ type Gateway struct {
 
 // Dial connects to a paper Gateway. minOrderID is above every order id Tulip
 // has used: the Gateway may restart its numbering. A live account is refused.
-func Dial(ctx context.Context, host string, port int, clientID, minOrderID int64) (*Gateway, error) {
+func Dial(ctx context.Context, host string, port int, minOrderID int64) (*Gateway, error) {
 	ibapi.SetLogLevel(3) // the library's debug logs carry account data
 	g := &Gateway{done: make(chan error, 1), orders: map[int64]*OrderState{}, execs: map[string]*Execution{}}
 	g.c = ibapi.NewEClient(g)
 	ready := g.arm(-1)
-	if err := g.c.Connect(host, port, clientID); err != nil {
+	if err := g.c.Connect(host, port, ClientID); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
 	if err := g.wait(ctx, ready); err != nil { // nextValidId
@@ -79,6 +79,13 @@ func Dial(ctx context.Context, host string, port int, clientID, minOrderID int64
 
 // Close ends the session. Orders already sent stay at the broker.
 func (g *Gateway) Close() error { return g.c.Disconnect() }
+
+// Alive implements Conn.
+func (g *Gateway) Alive() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.dead && g.c.IsConnected()
+}
 
 // arm prepares the next request's completion; waiting is its id.
 func (g *Gateway) arm(waiting int64) chan error {

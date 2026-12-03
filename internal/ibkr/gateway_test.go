@@ -1,0 +1,70 @@
+package ibkr
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/Blacklotus89898/Tulip/internal/broker"
+	"github.com/scmhub/ibapi"
+)
+
+func idle() *Gateway {
+	return &Gateway{done: make(chan error, 1), waiting: 7, placedID: 7, orders: map[int64]*OrderState{}}
+}
+
+func result(g *Gateway) (error, bool) {
+	select {
+	case err := <-g.done:
+		return err, true
+	default:
+		return nil, false
+	}
+}
+
+// Reading a working order as "not sent" would free its symbol for a duplicate.
+func TestOnlyRefusalsMeanNotSent(t *testing.T) {
+	for code, want := range map[int64]bool{103: true, 110: true, 200: true, 201: true, 203: true, 202: false, 504: false, 9999: false} {
+		g := idle()
+		g.Error(7, 0, code, "x", "")
+		if err, done := result(g); !done || errors.Is(err, broker.ErrNotSent) != want {
+			t.Errorf("code %d: done=%v err=%v", code, done, err)
+		}
+	}
+	for _, code := range []int64{399, 2104, 10089, 10167} {
+		g := idle()
+		g.Error(7, 0, code, "notice", "")
+		if _, done := result(g); done {
+			t.Errorf("notice %d ended the request", code)
+		}
+	}
+}
+
+func TestConnectivityCodes(t *testing.T) {
+	g := idle()
+	g.Error(-1, 0, 1100, "", "")
+	if !g.offline {
+		t.Fatal("1100 must stop submitting")
+	}
+	g.Error(-1, 0, 1101, "", "")
+	if g.offline {
+		t.Fatal("1101 restores")
+	}
+}
+
+func TestCallbacksResolveTheirRequest(t *testing.T) {
+	g := idle()
+	g.OpenOrder(7, nil, &ibapi.Order{PermID: 9001, OrderRef: "sug_1"}, &ibapi.OrderState{Status: "Submitted"})
+	if err, done := result(g); !done || err != nil || g.placed != 9001 {
+		t.Fatalf("done=%v err=%v perm=%d", done, err, g.placed)
+	}
+	g.AccountSummary(7, "", "CashBalance", "10", "CAD")
+	g.AccountSummary(7, "", "BuyingPower", "30", "USD")
+	g.AccountSummary(8, "", "CashBalance", "20", "USD")
+	if g.hasCash {
+		t.Fatal("only this request's USD CashBalance counts")
+	}
+	g.AccountSummary(7, "", "CashBalance", "9260.5", "USD")
+	if !g.hasCash || g.account.USDCash != 9260.5 {
+		t.Fatalf("%+v", g.account)
+	}
+}

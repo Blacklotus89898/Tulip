@@ -8,9 +8,16 @@ import (
 	"time"
 )
 
+// ClientID is the desk's fixed API client id: a client sees its own orders and
+// executions, so every session of the desk must use the same one.
+const ClientID = 7
+
 // Conn is one session with the Gateway. Errors from Place that wrap
 // broker.ErrNotSent mean the order certainly is not at the broker.
 type Conn interface {
+	// Alive reports whether the session can still be used.
+	Alive() bool
+	Close() error
 	Contract(ctx context.Context, symbol string) (Contract, error)
 	Place(ctx context.Context, o LimitOrder) (orderID, permID int64, err error)
 	// Orders returns open orders and today's completed ones.
