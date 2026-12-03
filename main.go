@@ -261,7 +261,10 @@ func buildDesk(ctx context.Context, logger *slog.Logger, md *marketdata.Yahoo, s
 		qc := &questrade.Client{StateDir: filepath.Dir(sp.DBPath), Bootstrap: strings.TrimSpace(os.Getenv("QUESTRADE_REFRESH_TOKEN"))}
 		e.Acct = newQuestradeAccount(qc, number, j)
 		e.Acct.log = logger
-		d.Account = e.Acct
+		d.Mode, d.Account = desk.ModeCoPilot, e.Acct
+	}
+	if err := d.Validate(); err != nil {
+		return nil, err
 	}
 	pager := sp.Pager
 	d.Notify = func(s desk.Suggestion) {

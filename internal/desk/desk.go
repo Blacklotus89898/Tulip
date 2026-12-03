@@ -114,7 +114,8 @@ type Desk struct {
 	PassphraseHash string // TULIP_APPROVAL_PASSPHRASE_HASH; empty = approvals disabled
 	Limiter        *approval.Limiter
 	Notify         func(Suggestion)   // set by the service (ntfy); may be nil
-	Account        AccountSource      // co-pilot mode (ADR 0003): the real account; nil = paper
+	Mode           Mode               // ADR 0006 A4; the zero value is ModePaper
+	Account        AccountSource      // co-pilot mode (ADR 0003): the real account; nil otherwise
 	AutoPaper      bool               // paper training (ADR 0005): rules suggestions fill without approval
 	Cal            *calendar.Exchange // the desk's exchange (ADR 0006); nil = TSX
 	Now            func() time.Time

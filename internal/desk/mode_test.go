@@ -1,0 +1,53 @@
+package desk
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestParseMode(t *testing.T) {
+	for in, want := range map[string]Mode{"": ModePaper, "paper": ModePaper, "copilot": ModeCoPilot} {
+		if got, err := ParseMode(in); err != nil || got != want {
+			t.Errorf("ParseMode(%q) = %q, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"live", "broker-paper", "COPILOT"} {
+		if _, err := ParseMode(in); err == nil {
+			t.Errorf("ParseMode(%q) must fail", in)
+		}
+	}
+}
+
+func TestValidateMode(t *testing.T) {
+	acct := &fakeAccount{}
+	cases := []struct {
+		name string
+		d    *Desk
+		ok   bool
+	}{
+		{"paper", &Desk{}, true},
+		{"copilot with account", &Desk{Mode: ModeCoPilot, Account: acct}, true},
+		{"copilot without account", &Desk{Mode: ModeCoPilot}, false},
+		{"paper with account", &Desk{Account: acct}, false},
+		{"broker-paper with account", &Desk{Mode: ModeBrokerPaper, Account: acct}, false},
+		{"broker-paper not built yet", &Desk{Mode: ModeBrokerPaper}, false},
+	}
+	for _, c := range cases {
+		if err := c.d.Validate(); (err == nil) != c.ok {
+			t.Errorf("%s: Validate() = %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
+}
+
+// A Questrade account never makes a desk fill or approve, whatever else is set.
+func TestCoPilotRefusesApproveAndAutoExecute(t *testing.T) {
+	h := newHarness(t)
+	s := h.proposeBuy(t, 5)
+	h.d.AutoPaper = true
+	h.d.Mode, h.d.Account = ModeCoPilot, &fakeAccount{}
+	ctx := context.Background()
+	if _, err := h.d.AutoExecute(ctx, s.ID); !errors.Is(err, ErrAutoExecute) {
+		t.Fatalf("AutoExecute: got %v", err)
+	}
+}

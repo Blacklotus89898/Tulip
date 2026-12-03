@@ -79,7 +79,7 @@ func TestAutoExecuteRefusals(t *testing.T) {
 		h := newHarness(t)
 		s := h.proposeBuy(t, 5)
 		h.d.AutoPaper = true
-		h.d.Account = &fakeAccount{}
+		h.d.Mode, h.d.Account = ModeCoPilot, &fakeAccount{}
 		if _, err := h.d.AutoExecute(ctx, s.ID); !errors.Is(err, ErrAutoExecute) {
 			t.Fatalf("got %v", err)
 		}

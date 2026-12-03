@@ -41,8 +41,43 @@ type AccountSource interface {
 	Snapshot(ctx context.Context) (*Snapshot, error)
 }
 
+// Mode says what a desk trades against (ADR 0006 A4). It is explicit so a
+// desk can never become a real-account desk by accident.
+type Mode string
+
+const (
+	ModePaper       Mode = ""             // synthetic fills; the zero value
+	ModeCoPilot     Mode = "copilot"      // reads one real Questrade account; the operator trades
+	ModeBrokerPaper Mode = "broker-paper" // reserved for the IBKR paper desk; no broker code yet
+)
+
+// ParseMode maps the TULIP_*_MODE strings to a Mode; "paper" and "" are paper.
+func ParseMode(s string) (Mode, error) {
+	switch s {
+	case "", "paper":
+		return ModePaper, nil
+	case string(ModeCoPilot):
+		return ModeCoPilot, nil
+	}
+	return ModePaper, fmt.Errorf("unknown desk mode %q", s)
+}
+
+// Validate refuses a desk whose mode and account disagree: a Questrade
+// account only ever belongs to a co-pilot desk, and a co-pilot desk needs it.
+func (d *Desk) Validate() error {
+	switch {
+	case d.Mode == ModeCoPilot && d.Account == nil:
+		return errors.New("copilot mode needs an account source")
+	case d.Mode != ModeCoPilot && d.Account != nil:
+		return fmt.Errorf("an account source needs copilot mode, not %q", d.Mode)
+	case d.Mode == ModeBrokerPaper:
+		return errors.New("broker-paper mode is not implemented yet (ADR 0006 plan step 4)")
+	}
+	return nil
+}
+
 // CoPilot reports whether the desk runs against a real account.
-func (d *Desk) CoPilot() bool { return d.Account != nil }
+func (d *Desk) CoPilot() bool { return d.Mode == ModeCoPilot }
 
 // ErrCoPilot: in co-pilot mode Tulip never fills — the operator trades in Questrade.
 var ErrCoPilot = errors.New("co-pilot mode: place this order yourself in Questrade — Tulip only reads the account")
