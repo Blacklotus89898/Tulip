@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/Blacklotus89898/Tulip/internal/calendar"
 )
 
 func TestParseMode(t *testing.T) {
-	for in, want := range map[string]Mode{"": ModePaper, "paper": ModePaper, "copilot": ModeCoPilot} {
+	for in, want := range map[string]Mode{"": ModePaper, "paper": ModePaper, "copilot": ModeCoPilot, "broker-paper": ModeBrokerPaper} {
 		if got, err := ParseMode(in); err != nil || got != want {
 			t.Errorf("ParseMode(%q) = %q, %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"live", "broker-paper", "COPILOT"} {
+	for _, in := range []string{"live", "broker", "COPILOT"} {
 		if _, err := ParseMode(in); err == nil {
 			t.Errorf("ParseMode(%q) must fail", in)
 		}
@@ -30,8 +32,11 @@ func TestValidateMode(t *testing.T) {
 		{"copilot with account", &Desk{Mode: ModeCoPilot, Account: acct}, true},
 		{"copilot without account", &Desk{Mode: ModeCoPilot}, false},
 		{"paper with account", &Desk{Account: acct}, false},
-		{"broker-paper with account", &Desk{Mode: ModeBrokerPaper, Account: acct}, false},
-		{"broker-paper not built yet", &Desk{Mode: ModeBrokerPaper}, false},
+		{"broker-paper without broker", &Desk{Mode: ModeBrokerPaper, Cal: calendar.NYSE, Account: acct}, false},
+		{"broker-paper bare", &Desk{Mode: ModeBrokerPaper, Cal: calendar.NYSE}, false},
+		{"broker-paper on NYSE", &Desk{Mode: ModeBrokerPaper, Cal: calendar.NYSE, Broker: &fakeAsync{}, Account: acct}, true},
+		{"broker-paper on TSX", &Desk{Mode: ModeBrokerPaper, Cal: calendar.TSX, Broker: &fakeAsync{}, Account: acct}, false},
+		{"broker-paper default calendar", &Desk{Mode: ModeBrokerPaper, Broker: &fakeAsync{}, Account: acct}, false},
 	}
 	for _, c := range cases {
 		if err := c.d.Validate(); (err == nil) != c.ok {

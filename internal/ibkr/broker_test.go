@@ -21,6 +21,7 @@ type fake struct {
 	lookErr  error
 	placeErr error
 	dead     bool
+	account  *Account // nil = plenty of cash, 100 IVV
 }
 
 func (f *fake) Alive() bool  { return !f.dead }
@@ -37,7 +38,12 @@ func (f *fake) Place(_ context.Context, o LimitOrder) (int64, int64, error) {
 }
 func (f *fake) Orders(context.Context) ([]OrderState, error)    { return f.orders, f.lookErr }
 func (f *fake) Executions(context.Context) ([]Execution, error) { return f.execs, f.lookErr }
-func (f *fake) Account(context.Context) (Account, error)        { return Account{}, nil }
+func (f *fake) Account(context.Context) (Account, error) {
+	if f.account != nil {
+		return *f.account, nil
+	}
+	return Account{USDCash: 1e6, Positions: []Position{{Symbol: "IVV", SecType: "STK", Currency: "USD", Qty: 100}}}, nil
+}
 
 var ivv = Contract{Symbol: "IVV", Currency: "USD", PrimaryExchange: "ARCA"}
 
@@ -203,5 +209,46 @@ func TestPlaceTimeoutStaysUnknown(t *testing.T) {
 func TestSoldMapsToSell(t *testing.T) {
 	if e := toDesk(Execution{Symbol: "IVV", SecType: "STK", Currency: "USD", Side: "SLD"}); e.Side != "sell" || e.Symbol != "IVV" {
 		t.Fatalf("%+v", e)
+	}
+}
+
+// A margin account would borrow or go short; Tulip must not.
+func TestSubmitNeverBorrowsOrShorts(t *testing.T) {
+	sell := order
+	sell.Side = "sell"
+	for name, c := range map[string]struct {
+		f *fake
+		o broker.Order
+	}{
+		"not enough cash":     {&fake{contract: ivv, account: &Account{USDCash: 1479}}, order},
+		"cash already spoken": {&fake{contract: ivv, account: &Account{USDCash: 2000}, orders: []OrderState{{Ref: "other", OpenBuy: 600}}}, order},
+		"sell not held":       {&fake{contract: ivv, account: &Account{USDCash: 1e6, Positions: []Position{{Symbol: "IVV", SecType: "STK", Currency: "USD", Qty: 1}}}}, sell},
+	} {
+		_, err := over(c.f).Submit(context.Background(), c.o)
+		if !errors.Is(err, broker.ErrNotSent) || len(c.f.placed) != 0 {
+			t.Errorf("%s: err=%v placed=%d", name, err, len(c.f.placed))
+		}
+	}
+}
+
+func TestConnectedNeverWaitsForADial(t *testing.T) {
+	dialing, release := make(chan struct{}), make(chan struct{})
+	var bounded bool
+	b := &Broker{Dial: func(ctx context.Context) (Conn, error) {
+		_, bounded = ctx.Deadline()
+		close(dialing)
+		<-release
+		return &fake{}, nil
+	}}
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = b.session(context.Background()) }()
+	<-dialing
+	if b.Connected() {
+		t.Error("not connected while dialing")
+	}
+	close(release)
+	<-done
+	if !b.Connected() || !bounded {
+		t.Errorf("connected=%v bounded=%v", b.Connected(), bounded)
 	}
 }

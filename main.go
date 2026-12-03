@@ -31,6 +31,7 @@ import (
 	"github.com/Blacklotus89898/Tulip/internal/broker"
 	"github.com/Blacklotus89898/Tulip/internal/calendar"
 	"github.com/Blacklotus89898/Tulip/internal/desk"
+	"github.com/Blacklotus89898/Tulip/internal/ibkr"
 	"github.com/Blacklotus89898/Tulip/internal/journal"
 	"github.com/Blacklotus89898/Tulip/internal/loop"
 	"github.com/Blacklotus89898/Tulip/internal/marketdata"
@@ -117,6 +118,9 @@ func main() {
 		if e.Acct != nil {
 			go reconcileLoop(ctx, e.D, e.Acct, 3*time.Minute, logger)
 		}
+		if e.IBKR != nil {
+			go ibkrLoop(ctx, e.ibkrSync, time.Minute, logger.With("desk", e.Name))
+		}
 	}
 
 	token := os.Getenv("TULIP_API_TOKEN")
@@ -169,6 +173,8 @@ type deskEnv struct {
 	D               *desk.Desk
 	LP              *loop.Loop
 	Acct            *questradeAccount // TSX co-pilot only
+	IBKR            *ibkr.Broker      // broker-paper desks only
+	ibkrSync        *ibkrSync
 	Benchmark       string
 	ChartCommission float64
 }
@@ -195,8 +201,9 @@ type deskSpec struct {
 }
 
 // usSpec is the US desk (ADR 0006): IVV, EFA, IEF (safe last), trend-filter-200,
-// buy-and-hold IVV, NYSE calendar, paper only. Every value can be overridden
-// with TULIP_US_* variables.
+// buy-and-hold IVV, NYSE calendar. Every value can be overridden with
+// TULIP_US_* variables. TULIP_US_MODE=broker-paper places orders on an IBKR
+// paper account through a Gateway on this host, with its own journal.
 func usSpec(logger *slog.Logger, tsxDB, passHash string, pager notify.Ntfy) deskSpec {
 	syms := splitList(envOr("TULIP_US_SYMBOLS", "IVV,EFA,IEF"))
 	th := thorn.DefaultConfig()
@@ -207,9 +214,13 @@ func usSpec(logger *slog.Logger, tsxDB, passHash string, pager notify.Ntfy) desk
 	if len(syms) > 0 {
 		th.MaxWeightBySymbol = map[string]float64{syms[len(syms)-1]: 1}
 	}
+	mode, db := envOr("TULIP_US_MODE", "paper"), "tulip-us.db"
+	if mode == "broker-paper" {
+		db = "tulip-us-ibkr.db" // simulated and broker fills never share a record
+	}
 	return deskSpec{
-		Name: "us", DBPath: envOr("TULIP_US_DB", filepath.Join(filepath.Dir(tsxDB), "tulip-us.db")),
-		Mode: "paper", Symbols: syms, Strategy: envOr("TULIP_US_STRATEGY", "trend-filter-200"),
+		Name: "us", DBPath: envOr("TULIP_US_DB", filepath.Join(filepath.Dir(tsxDB), db)),
+		Mode: mode, Symbols: syms, Strategy: envOr("TULIP_US_STRATEGY", "trend-filter-200"),
 		AutoExecute: os.Getenv("TULIP_US_AUTOEXECUTE"), AutoExecuteEnv: "TULIP_US_AUTOEXECUTE",
 		Thorn:    parseThorn(logger, "TULIP_US_THORN_", th),
 		Exchange: calendar.NYSE, Benchmark: envOr("TULIP_US_BENCHMARK", "IVV"), ChartCommission: 1.00,
@@ -263,6 +274,20 @@ func buildDesk(ctx context.Context, logger *slog.Logger, md *marketdata.Yahoo, s
 		e.Acct.log = logger
 		d.Mode, d.Account = desk.ModeCoPilot, e.Acct
 	}
+	switch sp.Mode {
+	case "paper", "copilot":
+	case "broker-paper":
+		if isTSX {
+			_ = j.Close()
+			return nil, errors.New("the TSX desk can never place orders (CIRO DMR 3200)")
+		}
+		if err := wireIBKR(logger, e, d, md, sp); err != nil {
+			return nil, err
+		}
+	default:
+		_ = j.Close()
+		return nil, fmt.Errorf("%s desk: unknown mode %q", sp.Name, sp.Mode)
+	}
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
@@ -308,6 +333,9 @@ func buildDesk(ctx context.Context, logger *slog.Logger, md *marketdata.Yahoo, s
 		return pager.Message(ctx, tag+title, body, "/scorecard")
 	}
 	e.LP = lp
+	if e.ibkrSync != nil {
+		lp.Sync = e.ibkrSync.run
+	}
 	started := map[string]any{
 		"version": version, "mode": sp.Mode, "symbols": lp.Symbols, "thorn": sp.Thorn, "strategy": lp.StrategyName(),
 		"approvals_enabled": sp.PassHash != "", "notify": pager.URL != "", "brain": lp.Brain != nil,
@@ -510,6 +538,13 @@ func metricsHandler(envs []*deskEnv) http.HandlerFunc {
 			b.WriteString("# HELP tulip_suggestions_pending Suggestions awaiting the operator.\n# TYPE tulip_suggestions_pending gauge\n" + pending.String())
 		}
 		for _, e := range envs {
+			if e.IBKR != nil {
+				up := 0
+				if e.IBKR.Connected() {
+					up = 1
+				}
+				fmt.Fprintf(&b, "# HELP tulip_broker_connected 1 while the IB Gateway session is up.\n# TYPE tulip_broker_connected gauge\ntulip_broker_connected%s %d\n", labels(e, ""), up)
+			}
 			if e.Acct != nil {
 				fmt.Fprintf(&b, "# HELP tulip_broker_auth_ok Questrade auth: 1 ok, 0 failing, -1 not tried yet.\n# TYPE tulip_broker_auth_ok gauge\ntulip_broker_auth_ok %d\n", e.Acct.AuthGauge())
 			}

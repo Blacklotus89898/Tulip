@@ -6,10 +6,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Blacklotus89898/Tulip/internal/broker"
 	"github.com/Blacklotus89898/Tulip/internal/desk"
+	"github.com/Blacklotus89898/Tulip/internal/marketdata"
 )
 
 // usExchanges is the §4 guard: only a USD contract listed on one of these may
@@ -20,6 +22,9 @@ var usExchanges = map[string]bool{"ARCA": true, "NASDAQ": true, "NYSE": true, "B
 // feeWait is how long Sync waits for a commission report before booking an
 // execution without one.
 const feeWait = 5 * time.Minute
+
+// dialTimeout bounds one dial: others wait on the session meanwhile.
+const dialTimeout = 10 * time.Second
 
 // redialGap is the shortest time between two dial attempts.
 const redialGap = 30 * time.Second
@@ -32,7 +37,8 @@ type Broker struct {
 
 	mu   sync.Mutex
 	conn Conn
-	last time.Time // last dial attempt
+	last time.Time            // last dial attempt
+	up   atomic.Pointer[Conn] // read without mu, so /metrics never waits for a dial
 }
 
 func (b *Broker) now() time.Time {
@@ -57,11 +63,15 @@ func (b *Broker) session(ctx context.Context) (Conn, error) {
 		return nil, fmt.Errorf("no Gateway session; next attempt in %s", redialGap-b.now().Sub(b.last))
 	}
 	b.last = b.now()
-	c, err := b.Dial(ctx)
+	b.up.Store(nil)
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	c, err := b.Dial(dctx)
 	if err != nil {
 		return nil, err
 	}
 	b.conn = c
+	b.up.Store(&c)
 	return c, nil
 }
 
@@ -104,6 +114,25 @@ func (b *Broker) Submit(ctx context.Context, o broker.Order) (broker.Ack, error)
 	for _, e := range execs {
 		if e.Ref == o.SuggestionID {
 			return ack(e.OrderID, e.PermID), nil
+		}
+	}
+	// The account is a margin account: it would lend cash or let a sell go
+	// short. Neither is allowed (ADR 0006 §7).
+	acct, err := conn.Account(ctx)
+	if err != nil {
+		return broker.Ack{}, notSent("cannot read the account: %v", err)
+	}
+	if o.Side == "sell" {
+		if held := acct.Holdings([]string{o.Symbol})[o.Symbol]; held < o.Qty {
+			return broker.Ack{}, notSent("sell %d %s but the account holds %d: no shorting", o.Qty, o.Symbol, held)
+		}
+	} else {
+		free := acct.USDCash
+		for _, s := range orders {
+			free -= s.OpenBuy
+		}
+		if cost := float64(o.Qty) * o.Limit; cost > free {
+			return broker.Ack{}, notSent("buy could cost %.2f USD, more than the free USD cash %.2f: no borrowing", cost, free)
 		}
 	}
 	orderID, permID, err := conn.Place(ctx, LimitOrder{Ref: o.SuggestionID, Symbol: o.Symbol, Side: o.Side, Qty: o.Qty, Limit: o.Limit})
@@ -218,4 +247,41 @@ func (a Account) Holdings(allow []string) map[string]int {
 		}
 	}
 	return out
+}
+
+// Connected reports whether a session is up, without dialing.
+func (b *Broker) Connected() bool {
+	c := b.up.Load()
+	return c != nil && (*c).Alive()
+}
+
+// Source reads the account for sizing (ADR 0006 §5): USD cash and the
+// allowlisted holdings at current quotes. Unreadable means propose nothing.
+type Source struct {
+	B       *Broker
+	Symbols []string
+	MD      marketdata.Source
+}
+
+var _ desk.AccountSource = Source{}
+
+// Snapshot implements desk.AccountSource.
+func (s Source) Snapshot(ctx context.Context) (*desk.Snapshot, error) {
+	conn, err := s.B.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := conn.Account(ctx)
+	if err != nil {
+		return nil, err
+	}
+	snap := &desk.Snapshot{Cash: a.USDCash, Equity: a.USDCash, Held: a.Holdings(s.Symbols), At: s.B.now()}
+	for sym, qty := range snap.Held {
+		q, err := s.MD.Quote(ctx, sym)
+		if err != nil {
+			return nil, fmt.Errorf("price %s: %w", sym, err)
+		}
+		snap.Equity += float64(qty) * q.Price
+	}
+	return snap, nil
 }

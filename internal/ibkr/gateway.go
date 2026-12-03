@@ -361,6 +361,10 @@ func (g *Gateway) OpenOrder(oid int64, _ *ibapi.Contract, o *ibapi.Order, st *ib
 	g.mu.Lock()
 	s := g.order(o.PermID)
 	s.OrderID, s.Ref, s.Status = oid, o.OrderRef, st.Status
+	s.OpenBuy = 0
+	if o.Action == "BUY" && st.Status != "Filled" && st.Status != "Cancelled" && st.Status != "ApiCancelled" {
+		s.OpenBuy = number(o.TotalQuantity) * o.LmtPrice // ignores partial fills: errs high
+	}
 	mine := oid == g.placedID
 	if mine {
 		g.placed = o.PermID
