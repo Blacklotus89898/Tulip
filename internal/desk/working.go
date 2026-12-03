@@ -23,6 +23,7 @@ const KindExecutionCorrection = "broker.execution_correction"
 type WorkingOrder struct {
 	ID      string  `json:"id"` // suggestion id = the broker's order reference
 	OrderID string  `json:"order_id,omitempty"`
+	PermID  string  `json:"perm_id,omitempty"`
 	Symbol  string  `json:"symbol"`
 	Side    string  `json:"side"`
 	Qty     int     `json:"qty"`
@@ -72,12 +73,12 @@ func (b *orderBook) apply(kind string, payload []byte) {
 	switch kind {
 	case KindOrderSubmitting:
 		w := p.WorkingOrder
-		w.OrderID, w.Filled = "", 0
+		w.OrderID, w.PermID, w.Filled = "", "", 0
 		b.all[w.ID] = &w
 		b.order = append(b.order, w.ID)
 	case KindOrderSubmitted:
 		if o := b.all[p.ID]; o != nil {
-			o.OrderID = p.OrderID
+			o.OrderID, o.PermID = p.OrderID, p.PermID
 		}
 	case KindOrderRejected, KindOrderCancelled, KindOrderExpired, KindOrderLost:
 		b.done[p.ID] = true
@@ -86,6 +87,20 @@ func (b *orderBook) apply(kind string, payload []byte) {
 			o.Filled += p.Qty
 		}
 	}
+}
+
+// byPermID is the one order with this permanent id; nil if none or several.
+func (b *orderBook) byPermID(id string) *WorkingOrder {
+	var found *WorkingOrder
+	for _, o := range b.all {
+		if id != "" && o.PermID == id {
+			if found != nil {
+				return nil
+			}
+			found = o
+		}
+	}
+	return found
 }
 
 func (b *orderBook) working() []WorkingOrder {
@@ -121,7 +136,7 @@ func (d *Desk) CloseOrder(ctx context.Context, id, kind, reason string) error {
 
 // ReconcileOrders books the broker's executions on an order-placing desk. An
 // execution belongs to a Tulip order through its order reference, else its
-// broker order id; everything else is a manual trade, outside the strategy's
+// permanent id (never the order id, which repeats); everything else is a manual trade, outside the strategy's
 // record. Each execution is booked once: the journal entry carries its id, so
 // one append both records and marks it. Fees must already be in the desk's
 // currency. A late fill of a closed order is still booked. Returns how many
@@ -165,12 +180,8 @@ func (d *Desk) ReconcileOrders(ctx context.Context, execs []Execution) (int, err
 			continue
 		}
 		o := orders.all[e.OrderRef]
-		if o == nil && e.OrderID != "" {
-			for _, c := range orders.all {
-				if c.OrderID == e.OrderID {
-					o = c
-				}
-			}
+		if o == nil {
+			o = orders.byPermID(e.PermID)
 		}
 		qty := int(e.Qty)
 		ours := o != nil && o.Symbol == e.Symbol && o.Side == e.Side &&

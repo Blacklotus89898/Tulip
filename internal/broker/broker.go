@@ -20,6 +20,7 @@ type Order struct {
 // Ack is a broker's acceptance of an order.
 type Ack struct {
 	OrderID string
+	PermID  string          // the broker's lasting id, if it has one (order ids may repeat)
 	Fill    *portfolio.Fill // set only by Paper; real fills arrive by reconciliation
 }
 

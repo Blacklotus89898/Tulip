@@ -55,14 +55,26 @@ func TestExecutionsMatchByOrderRefOnceUntilFilled(t *testing.T) {
 	if st := state(t, h); len(st.Working) != 1 || st.Working[0].Filled != 2 || st.Reserved() != 3*51.5 {
 		t.Fatalf("after a partial fill: %+v", st.Working)
 	}
-	// No order reference: the broker's order id still identifies it.
-	rest := Execution{ID: "b.01.01", OrderID: "42", Symbol: "XIU.TO", Side: "buy", Qty: 3, Price: 50.2, At: *h.now}
+	// No order reference: the permanent id still identifies it.
+	rest := Execution{ID: "b.01.01", PermID: "9001", Symbol: "XIU.TO", Side: "buy", Qty: 3, Price: 50.2, At: *h.now}
 	reconcile(t, h, 1, part, rest)
 	st := state(t, h)
 	if len(st.Working) != 0 || st.Books[portfolio.Strategy].Held("XIU.TO") != 5 {
 		t.Fatalf("after the full fill: %+v", st)
 	}
 	reconcile(t, h, 0, part, rest)
+}
+
+// Order ids restart with the Gateway, so one alone identifies nothing.
+func TestOrderIDAloneNeverMatches(t *testing.T) {
+	h := newHarness(t)
+	if _, _, err := approve(t, h, &fakeAsync{}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(t, h, 1, Execution{ID: "x.01.01", OrderID: "42", Symbol: "XIU.TO", Side: "buy", Qty: 5, Price: 50})
+	if len(kinds(t, h, portfolio.KindFill)) != 0 || len(kinds(t, h, KindManualTrade)) != 1 {
+		t.Fatal("must not be booked")
+	}
 }
 
 // The spike's currency conversion, and any hand-placed trade, stay out of the book.

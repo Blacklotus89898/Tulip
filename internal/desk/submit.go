@@ -70,7 +70,7 @@ func (d *Desk) submit(ctx context.Context, o broker.Order) (*portfolio.Fill, err
 		return nil, fmt.Errorf("order outcome unknown, check the broker: %w", err)
 	}
 	if !paper {
-		if _, err := d.J.Append(jctx, KindOrderSubmitted, "", map[string]string{"id": o.SuggestionID, "order_id": ack.OrderID}); err != nil {
+		if _, err := d.J.Append(jctx, KindOrderSubmitted, "", map[string]string{"id": o.SuggestionID, "order_id": ack.OrderID, "perm_id": ack.PermID}); err != nil {
 			return nil, err
 		}
 		if ack.Fill != nil { // never drop a fill silently

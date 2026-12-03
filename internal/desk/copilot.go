@@ -159,6 +159,7 @@ type Execution struct {
 	ID       string
 	OrderID  string
 	OrderRef string // order-placing desks: the suggestion id sent with the order
+	PermID   string // order-placing desks: the broker's lasting order id
 	Symbol   string
 	Side     string // buy | sell (other sides are journaled as manual trades)
 	Qty      float64
