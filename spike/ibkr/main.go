@@ -20,6 +20,7 @@ type probe struct {
 	summary   chan struct{}
 	positions chan struct{}
 	details   chan struct{}
+	price     chan tick
 }
 
 func (p *probe) NextValidID(id int64)          { p.nextID <- id }
@@ -57,6 +58,7 @@ func main() {
 	p := &probe{
 		nextID: make(chan int64, 4), accounts: make(chan []string, 4),
 		summary: make(chan struct{}, 4), positions: make(chan struct{}, 4), details: make(chan struct{}, 4),
+		price: make(chan tick, 1),
 	}
 	c := ibapi.NewEClient(p)
 	if err := c.Connect("127.0.0.1", 4002, 7); err != nil {
@@ -82,6 +84,17 @@ func main() {
 	for i, sym := range []string{"IVV", "EFA", "IEF"} {
 		c.ReqContractDetails(int64(10+i), &ibapi.Contract{Symbol: sym, SecType: "STK", Exchange: "SMART", Currency: "USD"})
 		wait(p.details, "contractDetailsEnd "+sym)
+	}
+	if *quoteFlag && !*find {
+		price, source, err := ivvPrice(c, p)
+		if err != nil {
+			log.Fatal("no price, no order: ", err)
+		}
+		fmt.Printf("IVV %.2f from %s\n", price, source)
+		if *limit == 0 { // an explicit -limit wins
+			*limit = limitAbove(price)
+		}
+		fmt.Printf("limit %.2f\n", *limit)
 	}
 	orderTest(c, nextID)
 }
