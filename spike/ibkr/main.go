@@ -96,5 +96,9 @@ func main() {
 		}
 		fmt.Printf("limit %.2f\n", *limit)
 	}
+	if *fx != 0 && !*find {
+		fxOrder(c, p, nextID)
+		return
+	}
 	orderTest(c, nextID)
 }
