@@ -84,7 +84,7 @@ auto-execute. **4b:** everything that talks to the Gateway, plus:
 - reconnect before a submit or sync, with a gap between attempts.
 
 **4b is built (`internal/ibkr`) but not wired. Its read-only test passed against a
-paper Gateway on 2026-12-03; placing and syncing have not run against one.** Moved to step 5:
+paper Gateway on 2026-12-03, and so did a 1-share order with its sync.** Moved to step 5:
 - wiring in `main.go` (`Validate` still refuses `broker-paper`);
 - sizing the desk from `Account()` USD cash and holdings (only the read exists);
 - computing the lowest allowed order id from the journal;
