@@ -225,7 +225,8 @@ therefore the TWS socket API through IB Gateway, as §5 chose.
 
 ### A3. The cluster holds paper-account credentials only (tightens §6)
 The Gateway logs in with the **paper account's own username and password**
-(gnzsnz `TWS_USERID_PAPER` / `TWS_PASSWORD_PAPER_FILE`), never the live
+(gnzsnz `TWS_USERID` / `TWS_PASSWORD_FILE` with `TRADING_MODE=paper`; the
+`_PAPER` variants are read only in dual mode), never the live
 account's. The cluster then has no secret that can trade real money, and the
 operator's live login (mobile, web) is never displaced by Tulip's session.
 **[spike]**: the paper username logs in alone, and whether it needs 2FA:

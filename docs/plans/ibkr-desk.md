@@ -30,7 +30,8 @@ Credentials on the laptop (paper login only, A3):
 - [ ] Source of truth is the operator's password manager. For the spike, the
       password is copied into the OS keychain (Windows Credential Manager /
       libsecret) and written at run time to a Docker secret file read through
-      `TWS_PASSWORD_PAPER_FILE`; the file lives outside the repo and is deleted
+      `TWS_PASSWORD_FILE` (not `TWS_PASSWORD_PAPER_FILE`: gnzsnz reads the
+      `_PAPER` names only in dual mode — Homelab #98); the file lives outside the repo and is deleted
       after each run. No `.env` with the password, no shell history.
 - [ ] Agents never read it: no MCP tool, script output or log returns the
       username or password, and the spike's notes record behaviour, not values.
