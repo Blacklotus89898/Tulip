@@ -1,0 +1,20 @@
+# Petal mirror of .github/workflows/ci.yaml (vet, build, test, backtest Go-version
+# guard). Runs alongside GitHub Actions first; compare results before retiring
+# any GHA job. No secrets, no docker: pure-Go build (modernc sqlite), read-only.
+name: ci
+description: vet, build, test and the backtest Go-version guard
+
+steps:
+  - name: check
+    image: golang:1.26-alpine # = go.mod's go line; the guard below enforces it
+    timeout: 15m
+    run: |
+      set -e
+      retry() { for wait in 30 60; do "$@" && return 0; echo "retry in ${wait}s" >&2; sleep "$wait"; done; "$@"; }
+      want="golang:$(awk '$1=="go"{split($2,v,".");print v[1]"."v[2]}' go.mod)-alpine"
+      bad=$(grep -ohE 'golang:[0-9.]+-alpine' .petal/pipelines/*.yaml Dockerfile | grep -vxF "$want" || true)
+      [ -z "$bad" ] || { echo "image drift vs go.mod ($want): $bad"; exit 1; }
+      retry go mod download
+      go vet ./...
+      go build ./...
+      go test ./...
