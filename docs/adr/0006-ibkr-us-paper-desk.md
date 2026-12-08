@@ -1,6 +1,6 @@
 # ADR 0006: An IBKR desk for US-listed ETFs, beside the Questrade co-pilot
 
-**Status:** Proposed (2026-11-14). It needs the operator's confirmation, and the spike (§8) can't start until an IBKR account exists.
+**Status:** Accepted (2026-12-07, operator). Proposed 2026-11-14; the spike, the broker code and the Gateway sidecar (steps 1–6) are done. Step 7 (orders through the paper Gateway) waits for the ADR 0005 / AGENTS.md wording.
 **Builds on:** [ADR 0001 §4](0001-architecture.md) (the broker interface), [ADR 0003](0003-questrade-copilot.md) (reconciliation, token custody), [ADR 0004](0004-shadow-books-promotion.md) (books, scorecard), [ADR 0005](0005-paper-training-autoexecute.md) (paper auto-execute)
 **Does not supersede:** ADR 0003. The TSX co-pilot stays as it is.
 
@@ -230,7 +230,8 @@ The Gateway logs in with the **paper account's own username and password**
 account's. The cluster then has no secret that can trade real money, and the
 operator's live login (mobile, web) is never displaced by Tulip's session.
 **[spike]**: the paper username logs in alone, and whether it needs 2FA:
-sources disagree **[community]**. The weekly re-authentication after
+sources disagree **[community]**. *Answered 2026-12-06:* it logs in alone,
+with no 2FA prompt on the cluster's first login. The weekly re-authentication after
 Sunday 01:00 ET applies regardless **[community: IBC guide]**. If paper
 needs a second factor, the Gateway waits for the operator's phone once a week
 and Tulip pages once (`broker.unavailable`).
@@ -410,3 +411,18 @@ Code: branch `spike/ibkr`, not merged.
   the operator is paged.
 - Orders on this desk still need the operator's approval. Auto-execute waits
   for the step 7 wording.
+
+## Deployment results (2026-12-07, step 6)
+
+The Gateway runs as a native sidecar in Tulip's pod (Homelab #95–#98, #102,
+#104), logged in to the paper account; Tulip doesn't use it until step 7.
+- **Credentials:** single-mode `TWS_USERID` / `TWS_PASSWORD_FILE` (A3).
+- **Heap:** no `JAVA_HEAP_SIZE`, which upstream applies by editing the
+  install dir.
+- **Root filesystem:** writable, accepted. The Gateway writes all over its home,
+  where its install also lives; a read-only root hung the login.
+- **Port 4004:** upstream always forwards 0.0.0.0:4004 to the API, so a
+  NetworkPolicy admits only Tulip's 8080 into the pod. §6's "API on 127.0.0.1
+  only" holds only with that policy.
+- **Restart and resources:** the daily 23:30 ET restart re-logs in with no
+  manual step. Idle use: 545 MiB, about 2m CPU.
