@@ -233,12 +233,13 @@ func usSpec(logger *slog.Logger, tsxDB, passHash string, pager notify.Ntfy) desk
 func buildDesk(ctx context.Context, logger *slog.Logger, md *marketdata.Yahoo, sp deskSpec) (*deskEnv, error) {
 	// Paper training (ADR 0005): the operator lets the rules' suggestions fill
 	// the paper book without approval. Only the exact value "paper" enables
-	// it, and never outside paper mode.
+	// it, and only in paper or broker-paper mode (an IBKR paper account; ADR
+	// 0005 amendment 2026-12-08). Never copilot.
 	autoPaper := false
 	switch sp.AutoExecute {
 	case "", "off":
 	case "paper":
-		if sp.Mode != "paper" {
+		if sp.Mode != "paper" && sp.Mode != "broker-paper" {
 			return nil, fmt.Errorf("%s=paper is only allowed in paper mode (mode %s)", sp.AutoExecuteEnv, sp.Mode)
 		}
 		autoPaper = true

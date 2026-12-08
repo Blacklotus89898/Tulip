@@ -35,10 +35,17 @@ func TestBrokerPaperWiring(t *testing.T) {
 	if e.D.Mode != desk.ModeBrokerPaper || e.IBKR == nil || e.LP.Sync == nil || e.D.AutoPaper {
 		t.Fatalf("mode %q", e.D.Mode)
 	}
-	sp.AutoExecute = "paper"
-	if _, err := buildDesk(context.Background(), quiet, &marketdata.Yahoo{}, sp); err == nil {
-		t.Fatal("auto-execute must refuse broker-paper")
+	sp.AutoExecute = "paper" // ADR 0005 amendment 2026-12-08
+	e2, err := buildDesk(context.Background(), quiet, &marketdata.Yahoo{}, sp)
+	if err != nil || !e2.D.AutoPaper {
+		t.Fatalf("auto-execute must be allowed in broker-paper: %v", err)
 	}
+	e2.J.Close()
+	sp.Mode = "copilot"
+	if _, err := buildDesk(context.Background(), quiet, &marketdata.Yahoo{}, sp); err == nil {
+		t.Fatal("auto-execute must refuse copilot")
+	}
+	sp.Mode = "broker-paper"
 	sp.AutoExecute, sp.Name = "", "tsx"
 	if _, err := buildDesk(context.Background(), quiet, &marketdata.Yahoo{}, sp); err == nil {
 		t.Fatal("the TSX desk can never place orders")

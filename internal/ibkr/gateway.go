@@ -64,17 +64,27 @@ func Dial(ctx context.Context, host string, port int, minOrderID int64) (*Gatewa
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.nextID = max(g.nextID, minOrderID)
-	if len(g.accounts) == 0 {
+	if err := paperOnly(g.accounts); err != nil {
 		_ = g.c.Disconnect()
-		return nil, errors.New("no account reported")
-	}
-	for _, a := range g.accounts {
-		if !strings.HasPrefix(a, "D") {
-			_ = g.c.Disconnect()
-			return nil, errors.New("not a paper account: refusing")
-		}
+		return nil, err
 	}
 	return g, nil
+}
+
+// paperOnly refuses a session unless every account it manages is an IBKR
+// paper account (IDs start with "DU"). Every order, approved or
+// auto-executed, goes through such a session, so a Gateway logged in to a
+// live account can never trade (ADR 0005 amendment 2026-12-08, ADR 0006 A3).
+func paperOnly(accounts []string) error {
+	if len(accounts) == 0 {
+		return errors.New("no account reported")
+	}
+	for _, a := range accounts {
+		if !strings.HasPrefix(a, "DU") {
+			return errors.New("not a paper account: refusing")
+		}
+	}
+	return nil
 }
 
 // Close ends the session. Orders already sent stay at the broker.

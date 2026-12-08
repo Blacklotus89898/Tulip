@@ -1,6 +1,7 @@
 package ibkr
 
 import (
+	"strings"
 	"errors"
 	"testing"
 
@@ -66,5 +67,20 @@ func TestCallbacksResolveTheirRequest(t *testing.T) {
 	g.AccountSummary(7, "", "$LEDGER-CashBalance", "9260.5", "USD")
 	if !g.hasCash || g.account.USDCash != 9260.5 {
 		t.Fatalf("%+v", g.account)
+	}
+}
+
+func TestPaperOnly(t *testing.T) {
+	for accts, ok := range map[string]bool{
+		"DU1234567": true, "DU1,DU2": true, "": false,
+		"U1234567": false, "DF123": false, "DU1,U2": false,
+	} {
+		var list []string
+		if accts != "" {
+			list = strings.Split(accts, ",")
+		}
+		if err := paperOnly(list); (err == nil) != ok {
+			t.Errorf("%q: err=%v, want ok=%v", accts, err, ok)
+		}
 	}
 }
