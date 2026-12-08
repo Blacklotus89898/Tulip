@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Blacklotus89898/Tulip/internal/portfolio"
 )
@@ -141,15 +142,35 @@ func TestRealBuyMustFitTheCashAtItsLimit(t *testing.T) {
 	}
 }
 
-func TestBrokerPaperNeverAutoExecutes(t *testing.T) {
+// ADR 0005 amendment 2026-12-08: broker-paper auto-executes the rules' own
+// suggestions by sending one order to the broker; other sources still wait.
+func TestBrokerPaperAutoExecutesRulesOnly(t *testing.T) {
 	h := newHarness(t)
 	f := &fakeAsync{}
-	h.d.Broker, h.d.AutoPaper, h.d.Mode = f, true, ModeBrokerPaper
 	s := h.proposeBuy(t, 5)
-	if _, err := h.d.AutoExecute(context.Background(), s.ID); !errors.Is(err, ErrAutoExecute) || len(f.orders) != 0 {
+	h.d.Broker, h.d.AutoPaper, h.d.Mode = f, true, ModeBrokerPaper
+	h.d.Account = &fakeAccount{snap: &Snapshot{Cash: 1e6, Held: map[string]int{}}}
+	if _, err := h.d.AutoExecute(context.Background(), s.ID); err != nil || len(f.orders) != 1 {
 		t.Fatalf("err=%v orders=%d", err, len(f.orders))
 	}
-	h.d.Mode = ModePaper
+	if o := f.orders[0]; o.Symbol != "XIU.TO" || o.Side != "buy" || o.Qty != 5 || o.SuggestionID != s.ID {
+		t.Fatalf("order %+v", o)
+	}
+	if len(kinds(t, h, KindAutoExecuted)) != 1 {
+		t.Fatal("must journal order.auto_executed")
+	}
+	if _, err := h.d.AutoExecute(context.Background(), s.ID); err == nil || len(f.orders) != 1 {
+		t.Fatalf("a second auto-execute must not send again: err=%v orders=%d", err, len(f.orders))
+	}
+	h.md.set("VFV.TO", 100, monday.Add(-15*time.Minute))
+	other, _, err := h.d.Propose(context.Background(), "c2", ProposeRequest{Rationale: testWhy, Symbol: "VFV.TO", Side: "buy", Qty: 1, Source: "claude-code"})
+	if err != nil || other == nil {
+		t.Fatalf("propose: %v", err)
+	}
+	if _, err := h.d.AutoExecute(context.Background(), other.ID); !errors.Is(err, ErrAutoExecute) || len(f.orders) != 1 {
+		t.Fatalf("an MCP proposal must never auto-execute: err=%v orders=%d", err, len(f.orders))
+	}
+	h.d.Mode, h.d.Account = ModePaper, nil
 	if h.d.Validate() == nil {
 		t.Fatal("paper mode must refuse a real broker")
 	}

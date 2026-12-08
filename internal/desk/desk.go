@@ -561,14 +561,14 @@ var ErrAutoExecute = errors.New("auto-execution is paper-only and for the rules'
 
 // AutoExecute fills a pending RULES suggestion in the paper book without an
 // approval — the operator's paper-training mode (ADR 0005, set by the
-// operator via TULIP_AUTOEXECUTE=paper). Only the loop calls it: there is no
+// operator via TULIP_AUTOEXECUTE=paper). In broker-paper mode it sends the
+// order to the IBKR paper account (ADR 0005 amendment 2026-12-08); the
+// session refuses any account that isn't paper (ibkr.paperOnly). Only the loop calls it: there is no
 // HTTP route or MCP tool, and suggestions from any other source (brain,
 // claude-code) are refused, so a proposal can never approve itself. Same
 // single-use claim and execution checks as Approve; never in co-pilot mode.
 func (d *Desk) AutoExecute(ctx context.Context, id string) (*portfolio.Fill, error) {
-	// broker-paper sends real orders to a paper account: not paper mode until
-	// ADR 0005 and AGENTS.md say so (plan step 7).
-	if !d.AutoPaper || d.CoPilot() || d.Mode == ModeBrokerPaper {
+	if !d.AutoPaper || d.CoPilot() {
 		return nil, ErrAutoExecute
 	}
 	d.mu.Lock()
