@@ -8,63 +8,71 @@ otherwise, and each PR keeps `gofmt`, `go vet` and `go test` green.
 the second desk on synthetic fills (#8). The `us` desk's 12-month shadow
 clock has been running since then.
 
-## Step 0: operator preconditions (blocks the spike)
-- [ ] IBKR Pro account open and funded; paper account created from it.
-- [ ] Note the paper account's **own username**. The cluster never gets the
+## Step 0: operator preconditions (blocks the spike) — done
+- [x] IBKR Pro account open and funded; paper account created from it.
+- [x] Note the paper account's **own username**. The cluster never gets the
       live login (A3).
-- [ ] In the paper account: US ETF trading permission; decide on a US market
+- [x] In the paper account: US ETF trading permission; decide on a US market
       data subscription only if the spike shows paper fills need it (A6).
-- [ ] No credentials ever go in this repo, an issue or a PR (public repo).
+      Not needed: a paper LMT filled without one (spike results).
+- [x] No credentials ever go in this repo, an issue or a PR (public repo).
 
 PR rules (Tulip AGENTS.md): conventional title citing the ADR, e.g.
 `feat: … (ADR 0006) (#N)`; ADR text lands first with status Proposed. Laptop
 credential handling follows the `homelab-secrets` skill (OS keychain, no
 plaintext); changes on the Proxmox/k3s side follow `homelab-safety`.
 
-## Step 1: spike (branch `spike/ibkr`, never merged as-is, never deployed)
+## Step 1: spike (branch `spike/ibkr`, never merged as-is, never deployed) — done (#16)
+Unticked boxes below were not tested in the spike; ADR 0006 "Spike results"
+lists them under *Not yet tested*.
 Goal: prove or disprove the library, the Gateway image and the open questions
 before any refactor. Run the Gateway locally with Docker, paper mode,
 published on 127.0.0.1 only.
 
 Credentials on the laptop (paper login only, A3):
-- [ ] Source of truth is the operator's password manager. For the spike, the
+- [x] Source of truth is the operator's password manager. For the spike, the
       password is copied into the OS keychain (Windows Credential Manager /
       libsecret) and written at run time to a Docker secret file read through
       `TWS_PASSWORD_FILE` (not `TWS_PASSWORD_PAPER_FILE`: gnzsnz reads the
       `_PAPER` names only in dual mode — Homelab #98); the file lives outside the repo and is deleted
       after each run. No `.env` with the password, no shell history.
-- [ ] Agents never read it: no MCP tool, script output or log returns the
+- [x] Agents never read it: no MCP tool, script output or log returns the
       username or password, and the spike's notes record behaviour, not values.
 
 Image:
-- [ ] Build from the gnzsnz Dockerfile at a tag published **before** the
+- [x] Build from the gnzsnz Dockerfile at a tag published **before** the
       ibcontroller switch (A1); record Gateway + IBC versions and the digest.
+      The spike ran upstream's image; our own build came with step 6
+      (private repo `tulip-ibgateway`: gnzsnz `v10.50.1i-stable`, IBC 3.24.2,
+      tag and base image pinned by SHA/digest).
 
 Acceptance list (each box is a test or a written observation in the spike notes):
-- [ ] Connect, handshake, `nextValidId`; first request after it is answered (A5).
-- [ ] `reqAccountSummary` (one subscription) and `reqPositions` return USD cash and holdings.
-- [ ] `reqContractDetails` resolves IVV, EFA, IEF to conIds; the §4 guard refuses `XIU.TO` and a CAD contract.
-- [ ] Marketable LMT DAY buy of 1 IVV: `openOrder` (permId), `orderStatus`, `execDetails`, `commissionAndFeesReport` all arrive; record their order.
-- [ ] Is `orderRef` echoed on the Execution object? On `openOrder`? On `completedOrder`? (A5)
-- [ ] `reqOpenOrders`, `reqCompletedOrders`, `reqExecutions` find the order by `orderRef` after a client restart.
+- [x] Connect, handshake, `nextValidId`; first request after it is answered (A5).
+- [x] `reqAccountSummary` (one subscription) and `reqPositions` return USD cash and holdings.
+- [ ] `reqContractDetails` resolves IVV, EFA, IEF to conIds (done); the §4 guard refuses `XIU.TO` and a CAD contract (not tested).
+- [x] Marketable LMT DAY buy of 1 IVV: `openOrder` (permId), `orderStatus`, `execDetails`, `commissionAndFeesReport` all arrive; record their order.
+- [x] Is `orderRef` echoed on the Execution object? On `openOrder`? On `completedOrder`? (A5)
+- [x] `reqOpenOrders`, `reqCompletedOrders`, `reqExecutions` find the order by `orderRef` after a client restart.
 - [ ] Forced Gateway restart mid-session: reconnect, 1101/1102 handling, reconcile, no duplicate submit.
-- [ ] Paper login: does the paper username log in alone? Does it ask for 2FA? (A3)
+- [x] Paper login: does the paper username log in alone? Does it ask for 2FA? (A3)
+      Alone, and no 2FA on the cluster's first login (2026-12-06).
 - [ ] Which order precautions are on; does a paper LMT fill without a data subscription? (A6)
-- [ ] Library handles the protobuf messages and `CommissionAndFeesReport` (A8).
+- [x] Library handles the protobuf messages and `CommissionAndFeesReport` (A8).
 - [ ] Gateway memory and CPU at idle and during a cycle (sets §6 requests/limits).
+      Idle only: 569 MiB (spike), 545 MiB / 2m CPU in the cluster (2026-12-07).
 - [ ] Flex Web Service can return yesterday's executions for a missed-day backstop (A5).
 
 Exit: a short "spike results" section appended to ADR 0006. If the Go library
 fails, record why and reconsider rust-ibapi or vendoring the subset (§5).
 
-## Step 2: desk mode (`refactor(desk): explicit desk mode (ADR 0006 A4)`)
+## Step 2: desk mode (`refactor(desk): explicit desk mode (ADR 0006 A4)`) — done (#14)
 No IBKR code. Pure safety refactor.
 - `Desk.Mode` with `paper | copilot | broker-paper`; `CoPilot()` becomes `Mode == copilot`.
 - Construction refuses a Questrade account with any mode but `copilot`.
 - Tests pin: `tsx` in co-pilot still refuses `Approve` and `AutoExecute`;
   `paper` behaves exactly as before (existing tests unchanged).
 
-## Step 3: async broker interface (`refactor(broker): submit/ack interface (ADR 0006 A5)`)
+## Step 3: async broker interface (`refactor(broker): submit/ack interface (ADR 0006 A5)`) — done (#15)
 **Done.** Left for step 4: releasing a working order, reserving its cash and
 blocking a second order on its symbol across cycles.
 Also step 4: async fills through `Reconcile`, matched by order reference.
@@ -77,7 +85,7 @@ Also step 4: async fills through `Reconcile`, matched by order reference.
 - New journal kinds: `order.submitting`, `order.submitted`, `order.cancelled`,
   `order.expired`, `order.lost`.
 
-## Step 4: IBKR broker (`feat(ibkr): broker over IB Gateway (ADR 0006)`)
+## Step 4: IBKR broker (`feat(ibkr): broker over IB Gateway (ADR 0006)`) — done (#17, #18)
 Split in two PRs. **4a (desk side, no IBKR code):** working orders, cash
 reservation, one order per symbol, execution matching by orderRef then permId
 (never the order id, which restarts at 1), `broker-paper` refused by
@@ -118,14 +126,29 @@ commit, or the service exits at start and takes the TSX desk with it. The
 account's USD cash should be at least the desk's starting cash (10,000), or
 the rest of the book's cash sits idle and the desk trails its shadow books.
 
-## Step 5: schedule and alerts (`feat(loop): us desk end-of-day reconcile`)
+## Step 5: schedule and alerts (`feat(loop): us desk end-of-day reconcile`) — done (#19)
 - End-of-day reconcile after 16:00 ET, finished well before the 23:30 ET
   Gateway restart (A5).
 - Startup reconcile runs before the first cycle may submit.
 - `broker.unavailable` after N minutes down during market hours pages once
   (golden-signals noise budget).
 
-## Step 6: Homelab PR (`services/tulip/`)
+## Step 6: Homelab PR (`services/tulip/`) — done (Homelab #95–#98, #102, #104)
+Shipped 2026-12-06: the sidecar is logged in to the paper account, Tulip does
+not use it until step 7. What changed from the list below:
+- Credentials: `TWS_USERID` (secretKeyRef) and `TWS_PASSWORD_FILE`; the
+  `_PAPER` names are read only in dual mode (#98).
+- No `JAVA_HEAP_SIZE`: upstream applies it with `sed -i` in the install dir,
+  which crashed the sidecar (#96). Default heap; limit 1536Mi.
+- Writable root filesystem, accepted: the Gateway writes all over its home
+  and its install lives inside it; read-only hung the login (#99, reverted
+  in #102; reason in the deployment comment, Trivy ignore in #104).
+- NetworkPolicy: only 8080 into the pod. Upstream always runs socat on
+  0.0.0.0:4004 → 4002, so without it the API was reachable cluster-wide.
+- Image from the private repo `tulip-ibgateway`, pulled with `tulip-ghcr-pull`.
+
+Open: record the password's rotation date (waits for Homelab's credentials
+inventory). Original list:
 - Gateway sidecar from our GHCR image, by digest; API on 127.0.0.1:4002 only,
   no Service/NodePort/route; VNC off.
 - SealedSecret with the **paper** username/password, mounted only into the
@@ -137,9 +160,11 @@ the rest of the book's cash sits idle and the desk trails its shadow books.
 - Record its rotation date with the other expiring credentials (password
   changes in IBKR's portal mean a re-seal, then a sidecar restart).
 - `TRADING_MODE=paper`, `READ_ONLY_API=no`, `TWS_ACCEPT_INCOMING=reject`,
-  `AUTO_RESTART_TIME=11:30 PM` in `America/New_York`, `JAVA_HEAP_SIZE` from the spike.
-- Renovate: ignore the ibcontroller major switch (A1).
-- SLO probe on `tulip_broker_connected`.
+  `AUTO_RESTART_TIME=11:30 PM` in `America/New_York` (no `JAVA_HEAP_SIZE`, see above).
+- Renovate: ignore the ibcontroller major switch (A1). Not needed: our build
+  pins the upstream tag in `tulip-ibgateway/UPSTREAM`, changed only by hand.
+- SLO probe on `tulip_broker_connected`: the `TulipGatewayDisconnected` alert
+  (US market hours, 20 min).
 - Mind the worker disk (~82% full): one image, no old tags.
 
 ## Step 7: run it
