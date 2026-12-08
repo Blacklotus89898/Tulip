@@ -1,0 +1,35 @@
+name: auto-release
+
+# Weekly: tag vX.Y.Z and publish a GitHub release from the commits since the
+# last tag (feat -> minor, breaking -> major, anything else -> patch). Weeks
+# with no new commits are skipped. Run it from the Actions tab to release now
+# or to force a bump. Logic: .github/scripts/auto-release.sh
+on:
+  schedule:
+    - cron: '0 13 * * 1' # Mondays 13:00 UTC
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: auto-release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump || 'auto' }}
+        run: bash .github/scripts/auto-release.sh

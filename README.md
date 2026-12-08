@@ -1,5 +1,14 @@
 # Tulip 🌷
 
+[![CI](https://github.com/Blacklotus89898/Tulip/actions/workflows/ci.yaml/badge.svg)](https://github.com/Blacklotus89898/Tulip/actions/workflows/ci.yaml)
+[![image](https://github.com/Blacklotus89898/Tulip/actions/workflows/build-image.yaml/badge.svg)](https://github.com/Blacklotus89898/Tulip/actions/workflows/build-image.yaml)
+[![release](https://img.shields.io/github/v/release/Blacklotus89898/Tulip)](https://github.com/Blacklotus89898/Tulip/releases)
+[![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8?logo=go)](go.mod)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+> **Not financial advice.** A personal project, run on paper accounts by default; any
+> real-money use is at your own risk. Nothing here recommends a security or strategy.
+
 Human-approved trading agent. **Claude proposes; Thorn disposes; the journal
 remembers.**
 
@@ -11,6 +20,17 @@ money-touching service. Sibling to [Petal](https://github.com/Blacklotus89898/Pe
 Autonomous in observation and judgment, human in execution: Tulip runs the
 loop itself (watch markets → ask Claude → gate proposals), but **no order
 moves without a thumbs-up** delivered to your phone.
+
+## Quick start
+
+```bash
+go test ./...
+go run . backtest -compare   # reproduce the strategy choice (docs/backtests)
+go run .                     # paper mode; config by flags/env, see "Operating it"
+```
+
+The paper loop needs no broker account or API key.
+Contributors: read [AGENTS.md](AGENTS.md) and [ADR 0001](docs/adr/0001-architecture.md) first.
 
 ## Architecture
 
@@ -200,3 +220,7 @@ Pages on `https://tulip.lab.home` (LAN only): `/` redirects to
 [`/charts`](https://tulip.lab.home/charts); [`/scorecard`](https://tulip.lab.home/scorecard);
 `/approve/{id}` and `/killswitch` (operator only, passphrase-gated); `/health`.
 `POST /mcp` needs the MCP bearer token.
+
+## License
+
+[MIT](LICENSE)
