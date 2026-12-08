@@ -1,8 +1,8 @@
 package ibkr
 
 import (
-	"strings"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Blacklotus89898/Tulip/internal/broker"
