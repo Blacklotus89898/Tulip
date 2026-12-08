@@ -7,7 +7,8 @@ Guide for any coding agent (Claude Code, Codex, Cursor, Copilot, Gemini…) and 
 Human-approved trading agent. **Claude proposes; Thorn disposes; the journal remembers.**
 The loop observes markets, asks Claude for proposals, gates them through Thorn (deterministic
 risk rules) and pages a suggestion to the operator's phone. Nothing executes without the
-operator's approval (paper training mode is the one, operator-set exception — ADR 0005).
+operator's approval (paper training mode is the one, operator-set exception — ADR 0005; it covers
+`paper` and `broker-paper`, an IBKR *paper* account, never a live one).
 
 Read first: `docs/adr/0001-architecture.md`, then 0002 (approvals), 0003 (Questrade co-pilot),
 0004 (shadow books), 0005 (paper auto-execute), 0006 (IBKR US desk). README "Operating it".
@@ -55,7 +56,9 @@ docs/adr/, docs/backtests/
 - **Thorn is plain, tested Go.** Never loosen a Thorn check, cap or the kill switch as a side
   effect of another change; any change to a limit needs its own PR and tests.
 - **Agents never approve.** Do not call `/approve/…` or `/killswitch`, read approval secrets or
-  passphrase hashes, or extend auto-execute beyond paper mode or to MCP/brain proposals.
+  passphrase hashes, or extend auto-execute beyond paper mode or to MCP/brain proposals. Paper
+  mode means `paper` or `broker-paper` (IBKR paper account, ADR 0005 amendment); never `copilot`,
+  never a live account, and never point the Gateway at a live login.
 - **Questrade is read-only** here; refresh tokens are single-use — never use them outside Tulip.
 - The journal is append-only. No UPDATE/DELETE of history.
 - Public repo: secrets (`ANTHROPIC_API_KEY`, broker keys) exist only as SealedSecrets in Homelab.

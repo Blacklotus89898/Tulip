@@ -46,3 +46,30 @@ actually traded.
 - **Leaving training** = remove `TULIP_AUTOEXECUTE`. Then either approvals
   (sealed passphrase) for paper, or co-pilot mode (ADR 0003) to record and
   reconcile what the operator actually traded in Questrade.
+
+## Amendment 2026-12-08: an IBKR paper account counts as paper (ADR 0006 step 7)
+
+**Status:** Accepted when the operator merges it (2026-12-08). Merging is the decision.
+
+ADR 0006 adds `broker-paper`: the US desk sends real orders to an IBKR
+**paper** account through the Gateway. For this ADR, that counts as paper mode.
+- **No money is at risk.** The account is simulated, and the cluster holds only
+  the paper login (ADR 0006 A3); it has no secret that can trade money.
+- **Leaving training stays the same:** remove the variable.
+
+1. **The variable:** `TULIP_US_AUTOEXECUTE=paper` is allowed with
+   `TULIP_US_MODE=broker-paper` (operator-set, in the Homelab manifest).
+   `copilot` still refuses it.
+2. **Unchanged:** every other rule of this ADR. Only the rules' own
+   suggestions; the same single-use claim and execution checks (fresh quote,
+   price band, Thorn, kill switch); journaled as `order.auto_executed`.
+   On top, the broker desk's own checks apply (ADR 0006, step 5 amendment):
+   free USD cash, holdings, `broker.mismatch`, `order.lost` paging.
+3. **One extra guard:** Tulip refuses auto-execution unless the connected
+   account is an IBKR paper account (its ID starts with `DU`). A Gateway
+   logged in to a live account can therefore never auto-trade, whatever the
+   variables say.
+4. **Never live.** Auto-execution of a live account (Questrade or IBKR) is
+   out of scope; live IBKR trading needs its own ADR (ADR 0006 §7).
+5. **First week by hand:** every auto-executed suggestion has exactly one
+   order, every order a fill or a cancel, no `order.lost` (ADR 0006 step 7).
