@@ -40,7 +40,7 @@ func wireIBKR(logger *slog.Logger, e *deskEnv, d *desk.Desk, md marketdata.Sourc
 		return g, nil
 	}}
 	d.Mode, d.Broker = desk.ModeBrokerPaper, b
-	d.Account = ibkr.Source{B: b, Symbols: sp.Symbols, MD: md}
+	d.Account = &ibkr.Source{B: b, Symbols: sp.Symbols, MD: md}
 	e.IBKR = b
 	e.ibkrSync = &ibkrSync{d: d, sync: func(ctx context.Context) (ibkr.SyncResult, error) { return b.Sync(ctx, d) },
 		page: func(ctx context.Context, title, body string) error {

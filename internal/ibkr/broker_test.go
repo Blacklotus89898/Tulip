@@ -10,6 +10,7 @@ import (
 	"github.com/Blacklotus89898/Tulip/internal/broker"
 	"github.com/Blacklotus89898/Tulip/internal/desk"
 	"github.com/Blacklotus89898/Tulip/internal/journal"
+	"github.com/Blacklotus89898/Tulip/internal/marketdata"
 	"github.com/Blacklotus89898/Tulip/internal/portfolio"
 )
 
@@ -22,6 +23,7 @@ type fake struct {
 	placeErr error
 	dead     bool
 	account  *Account // nil = plenty of cash, 100 IVV
+	reads    int      // Account calls
 }
 
 func (f *fake) Alive() bool  { return !f.dead }
@@ -39,6 +41,7 @@ func (f *fake) Place(_ context.Context, o LimitOrder) (int64, int64, error) {
 func (f *fake) Orders(context.Context) ([]OrderState, error)    { return f.orders, f.lookErr }
 func (f *fake) Executions(context.Context) ([]Execution, error) { return f.execs, f.lookErr }
 func (f *fake) Account(context.Context) (Account, error) {
+	f.reads++
 	if f.account != nil {
 		return *f.account, nil
 	}
@@ -250,5 +253,43 @@ func TestConnectedNeverWaitsForADial(t *testing.T) {
 	<-done
 	if !b.Connected() || !bounded {
 		t.Errorf("connected=%v bounded=%v", b.Connected(), bounded)
+	}
+}
+
+type flatMD struct{}
+
+func (flatMD) Quote(_ context.Context, s string) (marketdata.Quote, error) {
+	return marketdata.Quote{Symbol: s, Price: 10}, nil
+}
+func (flatMD) Daily(context.Context, string) ([]marketdata.Candle, error) { return nil, nil }
+
+// One cycle's reads share an answer; an order or a later time reads again.
+func TestSnapshotSharesOneReadUntilTheAccountMayChange(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 9, 15, 5, 0, 0, time.UTC)
+	f := &fake{contract: ivv}
+	b := over(f)
+	b.Now = func() time.Time { return now }
+	s := &Source{B: b, Symbols: []string{"IVV"}, MD: flatMD{}}
+	for i := 0; i < 3; i++ {
+		snap, err := s.Snapshot(ctx)
+		if err != nil || snap.Held["IVV"] != 100 {
+			t.Fatalf("snapshot %+v %v", snap, err)
+		}
+		snap.Held["IVV"] = 0 // a caller's change must not reach the cache
+	}
+	if f.reads != 1 {
+		t.Fatalf("reads = %d, want 1", f.reads)
+	}
+	if _, err := b.Submit(ctx, order); err != nil {
+		t.Fatal(err)
+	}
+	reads := f.reads
+	if _, err := s.Snapshot(ctx); err != nil || f.reads != reads+1 {
+		t.Fatalf("after an order: reads %d -> %d, %v", reads, f.reads, err)
+	}
+	now = now.Add(snapshotTTL)
+	if _, err := s.Snapshot(ctx); err != nil || f.reads != reads+2 {
+		t.Fatalf("after the TTL: reads = %d", f.reads)
 	}
 }
