@@ -39,6 +39,7 @@ type Broker struct {
 	conn Conn
 	last time.Time            // last dial attempt
 	up   atomic.Pointer[Conn] // read without mu, so /metrics never waits for a dial
+	gen  atomic.Int64         // bumped whenever the account may have changed
 }
 
 func (b *Broker) now() time.Time {
@@ -135,6 +136,7 @@ func (b *Broker) Submit(ctx context.Context, o broker.Order) (broker.Ack, error)
 			return broker.Ack{}, notSent("buy could cost %.2f USD, more than the free USD cash %.2f: no borrowing", cost, free)
 		}
 	}
+	b.gen.Add(1)
 	orderID, permID, err := conn.Place(ctx, LimitOrder{Ref: o.SuggestionID, Symbol: o.Symbol, Side: o.Side, Qty: o.Qty, Limit: o.Limit})
 	if err != nil {
 		return broker.Ack{}, err
@@ -186,7 +188,11 @@ func (b *Broker) Sync(ctx context.Context, d *desk.Desk) (SyncResult, error) {
 		}
 		out = append(out, toDesk(e))
 	}
-	if r.Booked, err = d.ReconcileOrders(ctx, out); err != nil {
+	r.Booked, err = d.ReconcileOrders(ctx, out)
+	if r.Booked > 0 {
+		b.gen.Add(1)
+	}
+	if err != nil {
 		return r, err
 	}
 	st, err := d.LoadState(ctx)
@@ -208,6 +214,7 @@ func (b *Broker) Sync(ctx context.Context, d *desk.Desk) (SyncResult, error) {
 				return r, err
 			}
 			r.Cancelled++
+			b.gen.Add(1)
 		}
 	}
 	return r, nil
@@ -255,18 +262,53 @@ func (b *Broker) Connected() bool {
 	return c != nil && (*c).Alive()
 }
 
+// snapshotTTL: one cycle reads the account several times within a second or
+// two (mark, plan, propose, execute). IBKR allows only two account summary
+// requests at a time and acknowledges cancels late, so those reads share one
+// answer. Placing an order or booking a fill starts a fresh read; the no-borrow
+// and no-short checks in Submit always read the account themselves.
+const snapshotTTL = 10 * time.Second
+
 // Source reads the account for sizing (ADR 0006 §5): USD cash and the
 // allowlisted holdings at current quotes. Unreadable means propose nothing.
 type Source struct {
 	B       *Broker
 	Symbols []string
 	MD      marketdata.Source
+
+	mu   sync.Mutex
+	last *desk.Snapshot
+	gen  int64
 }
 
-var _ desk.AccountSource = Source{}
+var _ desk.AccountSource = (*Source)(nil)
 
 // Snapshot implements desk.AccountSource.
-func (s Source) Snapshot(ctx context.Context) (*desk.Snapshot, error) {
+func (s *Source) Snapshot(ctx context.Context) (*desk.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	gen := s.B.gen.Load()
+	if s.last != nil && s.gen == gen && s.B.now().Sub(s.last.At) < snapshotTTL {
+		return copySnap(s.last), nil
+	}
+	snap, err := s.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.last, s.gen = snap, gen
+	return copySnap(snap), nil
+}
+
+func copySnap(p *desk.Snapshot) *desk.Snapshot {
+	c := *p
+	c.Held = make(map[string]int, len(p.Held))
+	for k, v := range p.Held {
+		c.Held[k] = v
+	}
+	return &c
+}
+
+func (s *Source) read(ctx context.Context) (*desk.Snapshot, error) {
 	conn, err := s.B.session(ctx)
 	if err != nil {
 		return nil, err

@@ -17,6 +17,26 @@ const sendGap = 100 * time.Millisecond
 
 var errDead = errors.New("gateway session is not usable: dial again")
 
+// errBusy is the Gateway's "too many account summary requests" (code 322). A
+// cancel is only acknowledged later, so requests sent close together can pile
+// up past the limit of two. It clears by itself: wait and ask again.
+var errBusy = errors.New("gateway is busy")
+
+// retryBusy runs fn again, after a pause, while it fails with errBusy.
+func retryBusy[T any](ctx context.Context, tries int, gap time.Duration, fn func() (T, error)) (T, error) {
+	for i := 1; ; i++ {
+		v, err := fn()
+		if err == nil || !errors.Is(err, errBusy) || i >= tries {
+			return v, err
+		}
+		select {
+		case <-time.After(gap):
+		case <-ctx.Done():
+			return v, ctx.Err()
+		}
+	}
+}
+
 // Gateway is Conn over scmhub/ibapi. One request runs at a time. A request
 // that times out kills the session, so a late answer can never be read as
 // the next one's. It does not reconnect itself: Broker dials again.
@@ -255,6 +275,10 @@ func (g *Gateway) Executions(ctx context.Context) ([]Execution, error) {
 
 // Account reads USD cash and positions. No USD cash figure is an error.
 func (g *Gateway) Account(ctx context.Context) (Account, error) {
+	return retryBusy(ctx, 4, 2*time.Second, func() (Account, error) { return g.account1(ctx) })
+}
+
+func (g *Gateway) account1(ctx context.Context) (Account, error) {
 	g.req.Lock()
 	defer g.req.Unlock()
 	rid, err := g.begin()
@@ -332,6 +356,9 @@ func (g *Gateway) Error(id, _ int64, code int64, msg, _ string) {
 		return // notices
 	}
 	err := fmt.Errorf("ib %d: %s", code, msg)
+	if code == 322 {
+		err = fmt.Errorf("%w: ib %d: %s", errBusy, code, msg)
+	}
 	switch code {
 	case 103, 110, 200, 201, 203: // refused: certainly not working
 		err = notSent("ib %d: %s", code, msg)
