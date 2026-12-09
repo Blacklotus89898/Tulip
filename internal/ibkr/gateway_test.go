@@ -1,9 +1,11 @@
 package ibkr
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Blacklotus89898/Tulip/internal/broker"
 	"github.com/scmhub/ibapi"
@@ -82,5 +84,36 @@ func TestPaperOnly(t *testing.T) {
 		if err := paperOnly(list); (err == nil) != ok {
 			t.Errorf("%q: err=%v, want ok=%v", accts, err, ok)
 		}
+	}
+}
+
+// Code 322 clears by itself: the account read waits and asks again, a few times.
+func TestBusyIsRetriedAndOtherErrorsAreNot(t *testing.T) {
+	g := idle()
+	g.Error(7, 0, 322, "Maximum number of account summary requests exceeded", "")
+	if err, _ := result(g); !errors.Is(err, errBusy) || errors.Is(err, broker.ErrNotSent) {
+		t.Fatalf("322 = %v", err)
+	}
+	ctx := context.Background()
+	calls := 0
+	v, err := retryBusy(ctx, 4, time.Millisecond, func() (int, error) {
+		calls++
+		if calls < 3 {
+			return 0, errBusy
+		}
+		return 5, nil
+	})
+	if v != 5 || err != nil || calls != 3 {
+		t.Errorf("v=%d err=%v calls=%d", v, err, calls)
+	}
+	calls = 0
+	_, err = retryBusy(ctx, 3, time.Millisecond, func() (int, error) { calls++; return 0, errBusy })
+	if !errors.Is(err, errBusy) || calls != 3 {
+		t.Errorf("gave up wrongly: err=%v calls=%d", err, calls)
+	}
+	calls = 0
+	_, err = retryBusy(ctx, 3, time.Millisecond, func() (int, error) { calls++; return 0, errDead })
+	if !errors.Is(err, errDead) || calls != 1 {
+		t.Errorf("a different error must not retry: err=%v calls=%d", err, calls)
 	}
 }
