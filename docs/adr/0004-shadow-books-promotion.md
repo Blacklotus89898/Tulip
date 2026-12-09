@@ -84,3 +84,14 @@ scorecard and backtest attached to the commit.
 - Cost: a few journal events per book per trading day; history fetches are
   shared with the live rebalance (one per symbol per cycle).
 - `TULIP_SHADOW=off` disables shadow books.
+
+## Amendment 2026-12-09: the first rebalance of a journal may run any day
+
+A journal that has never rebalanced (no `rebalance.done`, or no
+`shadow.rebalanced`) starts invested at its first cycle instead of waiting for
+the next month's first five trading days. Reason: the US broker desk got a
+fresh journal on 2026-12-08 (ADR 0006), and its live and shadow books would
+have sat in cash for four weeks while the benchmark was invested. Each rule
+still uses bars completed before the month began, and each rebalances once per
+month. Desks with history are unchanged. On the IBKR desk this places paper
+orders by auto-execute (ADR 0005).
