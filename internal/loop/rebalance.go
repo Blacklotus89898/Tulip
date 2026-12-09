@@ -64,7 +64,11 @@ func (l *Loop) rebalanceOnce(ctx context.Context, cycle string, hist HistorySour
 		return false, err
 	}
 	if n > rebalanceWindow {
-		return false, nil // window passed; next month
+		// A journal that has never rebalanced starts invested now, not at the
+		// next month's window (ADR 0004 amendment 2026-12-09).
+		if first, err := l.neverRebalanced(ctx); err != nil || !first {
+			return false, err // window passed; next month
+		}
 	}
 
 	p, err := l.plan(ctx, cycle, hist, monthStart, res)
@@ -347,6 +351,14 @@ func (l *Loop) band() float64 {
 		return l.Band
 	}
 	return 0.03
+}
+
+// neverRebalanced: the journal holds no rebalance.done yet. It stays true
+// until the first rebalance of a desk has finished, so a partly filled first
+// rebalance carries on over the next cycles.
+func (l *Loop) neverRebalanced(ctx context.Context) (bool, error) {
+	evs, err := l.Desk.J.ByKinds(ctx, KindRebalanceDone)
+	return len(evs) == 0, err
 }
 
 func (l *Loop) monthDone(ctx context.Context, month string) (bool, error) {

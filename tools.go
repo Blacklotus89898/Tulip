@@ -82,7 +82,10 @@ func tools(envs []*deskEnv) []mcp.Tool {
 					mode, approvalHow = "copilot", "the operator places every order in Questrade; Tulip only reads the account"
 				}
 				if env.Name != "tsx" {
-					approvalHow = "paper training on synthetic fills (ADR 0006: IBKR paper broker not wired yet)"
+					approvalHow = "paper training on synthetic fills"
+					if d.Mode == desk.ModeBrokerPaper {
+						mode, approvalHow = string(d.Mode), "paper training: rules' orders go to the IBKR paper account without approval (ADR 0005)"
+					}
 					if !d.AutoPaper {
 						approvalHow = "human-only (passphrase on the " + env.Prefix() + "/approve page)"
 					}

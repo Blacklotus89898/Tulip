@@ -20,6 +20,10 @@ func (l *Loop) shadowCycle(ctx context.Context, cycle string, hist HistorySource
 		Quotes: map[string]marketdata.Quote{}}
 	n, err := tradingDaysSince(l.Desk.Cal, monthStart, now)
 	in.InWindow = err == nil && n <= rebalanceWindow
+	if err == nil && !in.InWindow { // the first shadow rebalance of a journal may run any day
+		evs, e := l.Desk.J.ByKinds(ctx, shadow.KindRebalanced)
+		in.InWindow = e == nil && len(evs) == 0
+	}
 	if in.InWindow {
 		var res Result
 		if bars, asOf, ok := l.completedBars(ctx, cycle, hist, monthStart, &res); ok {

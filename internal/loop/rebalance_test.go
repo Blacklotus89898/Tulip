@@ -179,11 +179,49 @@ func TestOutsideTheWindowNothingHappens(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 12, 11, 0, 0, 0, calendar.Toronto) // 9th trading day
 	l, d := harness(t, &now)
+	if _, err := d.J.Append(ctx, KindRebalanceDone, "", map[string]string{"month": "2026-10"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := l.Cycle(ctx, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if p := pendingBy(t, d); len(p) != 0 {
 		t.Errorf("rebalanced outside the month's window: %v", p)
+	}
+}
+
+// A journal that has never rebalanced starts invested at once, and only once.
+func TestFirstRebalanceMayRunAnyDay(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 12, 11, 0, 0, 0, calendar.Toronto) // 9th trading day
+	l, d := harness(t, &now)
+	if _, err := l.Cycle(ctx, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if p := pendingBy(t, d); len(p) == 0 {
+		t.Fatal("a fresh journal must rebalance outside the window")
+	}
+	for _, s := range pendingBy(t, d) {
+		if _, err := d.Approve(ctx, s.ID, s.Hash, pass, desk.Approver{IP: "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := l.Cycle(ctx, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done, err := d.J.ByKinds(ctx, KindRebalanceDone)
+	if err != nil || len(done) != 1 {
+		t.Fatalf("rebalance.done = %d, %v", len(done), err)
+	}
+	now = now.AddDate(0, 0, 1)
+	l.Hist = fakeHist{time.Date(2026, 11, 1, 0, 0, 0, 0, calendar.Toronto)}
+	if _, err := l.Cycle(ctx, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if p := pendingBy(t, d); len(p) != 0 {
+		t.Errorf("a second rebalance in the same month: %v", p)
 	}
 }
 
@@ -310,5 +348,23 @@ func TestPaperTrainingRebalanceFillsWithoutApproval(t *testing.T) {
 	}
 	if done, _ := l.monthDone(ctx, "2026-11"); !done {
 		t.Error("month not closed after everything filled")
+	}
+}
+
+// Fresh shadow books start invested on any day, once; the next month waits for its window.
+func TestShadowFirstRebalanceMayRunAnyDay(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 12, 11, 0, 0, 0, calendar.Toronto) // outside the window
+	l, d := harness(t, &now)
+	l.Shadow = &shadow.Runner{J: d.J, Allocators: strategy.Candidates(syms), Symbols: syms, Thorn: d.Cfg.Thorn}
+	for _, at := range []time.Time{now, now.Add(4 * time.Hour), now.AddDate(0, 0, 1)} {
+		now = at
+		if _, err := l.Cycle(ctx, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evs, _ := d.J.ByKinds(ctx, shadow.KindRebalanced)
+	if len(evs) != len(strategy.Candidates(syms)) {
+		t.Errorf("shadow rebalances = %d, want one per candidate", len(evs))
 	}
 }
