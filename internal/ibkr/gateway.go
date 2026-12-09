@@ -70,7 +70,8 @@ type Gateway struct {
 	hasCash  bool
 	pos      map[string]Position // by symbol, type and currency; pushed on change
 	placedID int64
-	placed   int64 // permId of the order just placed
+	placed   int64            // permId of the order just placed
+	orderMsg map[int64]string // by order id: IBKR's last error or warning
 }
 
 // Dial connects to a paper Gateway. minOrderID is above every order id Tulip
@@ -250,7 +251,9 @@ func (g *Gateway) Orders(ctx context.Context) ([]OrderState, error) {
 	defer g.mu.Unlock()
 	out := make([]OrderState, 0, len(g.orders))
 	for _, s := range g.orders {
-		out = append(out, *s)
+		o := *s
+		o.Reason = g.orderMsg[s.OrderID]
+		out = append(out, o)
 	}
 	return out, nil
 }
@@ -410,6 +413,14 @@ func (g *Gateway) Error(id, _ int64, code int64, msg, _ string) {
 	}
 	if code == 399 || code >= 2100 && code < 2200 || code >= 10000 {
 		return // notices
+	}
+	if id > 0 && id < 1<<30 { // an order id, not a request id
+		g.mu.Lock()
+		if g.orderMsg == nil {
+			g.orderMsg = map[int64]string{}
+		}
+		g.orderMsg[id] = fmt.Sprintf("ib %d: %s", code, msg)
+		g.mu.Unlock()
 	}
 	err := fmt.Errorf("ib %d: %s", code, msg)
 	if code == 322 {

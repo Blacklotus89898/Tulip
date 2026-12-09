@@ -210,7 +210,7 @@ func (b *Broker) Sync(ctx context.Context, d *desk.Desk) (SyncResult, error) {
 		case found == nil:
 			r.Unfound = append(r.Unfound, w.ID)
 		case (found.Status == "Cancelled" || found.Status == "ApiCancelled") && float64(w.Filled) >= found.Filled:
-			if err := d.CloseOrder(ctx, w.ID, desk.KindOrderCancelled, "broker status "+found.Status); err != nil {
+			if err := d.CloseOrder(ctx, w.ID, desk.KindOrderCancelled, "broker status "+found.Status+reasonSuffix(found.Reason)); err != nil {
 				return r, err
 			}
 			r.Cancelled++
@@ -326,4 +326,12 @@ func (s *Source) read(ctx context.Context) (*desk.Snapshot, error) {
 		snap.Equity += float64(qty) * q.Price
 	}
 	return snap, nil
+}
+
+// reasonSuffix adds the broker's message to a journal reason, if there is one.
+func reasonSuffix(r string) string {
+	if r == "" {
+		return ""
+	}
+	return ": " + r
 }

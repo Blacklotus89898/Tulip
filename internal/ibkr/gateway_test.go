@@ -155,3 +155,18 @@ func TestBusyIsRetriedAndOtherErrorsAreNot(t *testing.T) {
 		t.Errorf("a different error must not retry: err=%v calls=%d", err, calls)
 	}
 }
+
+// IBKR's reason for cancelling an order reaches the journal.
+func TestOrderMessageIsKept(t *testing.T) {
+	g := idle()
+	g.OpenOrder(3, nil, &ibapi.Order{PermID: 55, OrderRef: "sug_x"}, &ibapi.OrderState{Status: "Cancelled"})
+	g.Error(3, 0, 202, "Order Canceled - reason: limit too aggressive", "")
+	g.Error(1<<30+4, 0, 322, "request error", "")
+	g.mu.Lock()
+	o := *g.orders[55]
+	o.Reason = g.orderMsg[o.OrderID]
+	g.mu.Unlock()
+	if o.Reason != "ib 202: Order Canceled - reason: limit too aggressive" || len(g.orderMsg) != 1 {
+		t.Errorf("reason %q, messages %v", o.Reason, g.orderMsg)
+	}
+}
