@@ -426,3 +426,16 @@ The Gateway runs as a native sidecar in Tulip's pod (Homelab #95–#98, #102,
   only" holds only with that policy.
 - **Restart and resources:** the daily 23:30 ET restart re-logs in with no
   manual step. Idle use: 545 MiB, about 2m CPU.
+
+## Amendment 2026-12-09: first live orders
+
+- **Account reads** use one account summary and one positions subscription
+  per Gateway session, never cancelled. IBKR allows two summary requests per
+  client and ignored our cancels (probe on 2026-12-09: the third read failed
+  with error 322 even one second apart). The summary refreshes every few
+  minutes, so USD buys filled after its last push are taken off the cash at
+  once; sells' proceeds wait for the next push.
+- **Limit price** of a real order: at most 1% through the current quote, and
+  never past the band Thorn approved around the reference price. A 3% limit
+  was cancelled by IBKR ("at or more aggressive than" its cap, about 2.9% for
+  IEF that day).
