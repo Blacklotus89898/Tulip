@@ -42,6 +42,7 @@ type OrderState struct {
 	Ref, Status     string
 	Filled          float64
 	OpenBuy         float64 // value an unfinished buy may still spend, at its limit
+	Reason          string  // the broker's last message about the order, e.g. why it was cancelled
 }
 
 // Execution is one fill as IBKR reports it.

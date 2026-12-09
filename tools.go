@@ -78,6 +78,9 @@ func tools(envs []*deskEnv) []mcp.Tool {
 				counts, _ := j.Counts(ctx)
 				open, calErr := d.Cal.IsOpen(d.Now0())
 				mode, approvalHow := "paper", "human-only (passphrase on the approval page)"
+				if d.AutoPaper {
+					approvalHow = "paper training: the rules' orders fill on synthetic paper without approval (ADR 0005)"
+				}
 				if d.CoPilot() {
 					mode, approvalHow = "copilot", "the operator places every order in Questrade; Tulip only reads the account"
 				}
