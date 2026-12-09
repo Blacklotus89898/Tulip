@@ -262,6 +262,23 @@ func execBase(id string) string {
 	return id + "."
 }
 
+// maxLimitBand: how far through the current price a real order's limit goes.
+// IBKR cancels a limit about 3% or more through the market ("at or more
+// aggressive than"), so the full Thorn band is too far; 1% still fills a
+// liquid ETF at once.
+const maxLimitBand = 0.01
+
+// orderLimit is the limit sent to a real broker: at most maxLimitBand through
+// the current quote, and never past the band Thorn approved around the
+// suggestion's reference price.
+func orderLimit(side string, quote, ref, band float64) float64 {
+	l := limitPrice(side, quote, math.Min(band, maxLimitBand))
+	if side == "sell" {
+		return math.Max(l, limitPrice(side, ref, band))
+	}
+	return math.Min(l, limitPrice(side, ref, band))
+}
+
 // limitPrice is the marketable limit: the reference price moved by the band
 // Thorn approved, rounded inwards to cents (ADR 0006 A5).
 func limitPrice(side string, ref, band float64) float64 {

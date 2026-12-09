@@ -542,7 +542,7 @@ func (d *Desk) execute(ctx context.Context, s *Suggestion, now time.Time) (*port
 	if st.workingOn(s.Symbol) {
 		return reject("an order on " + s.Symbol + " is still working")
 	}
-	limit := limitPrice(s.Side, s.RefPrice, s.BandPct)
+	limit := orderLimit(s.Side, q.Price, s.RefPrice, s.BandPct)
 	// A real order may fill anywhere up to its limit: never spend past cash.
 	if cost := float64(s.Qty) * limit; s.Side == "buy" && !d.paperBroker() && cost > book.Cash-st.Reserved() {
 		return reject(fmt.Sprintf("order could cost %.2f at its limit, more than the free cash %.2f", cost, book.Cash-st.Reserved()))

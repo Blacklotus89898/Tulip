@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,8 +60,15 @@ type Gateway struct {
 	contract Contract
 	orders   map[int64]*OrderState // by permId
 	execs    map[string]*Execution
-	account  Account
+	// The account is one subscription per session, never cancelled: IBKR
+	// allows two account summary requests per client and ignores the cancel
+	// (seen 2026-12-09), so asking again each time fails from the third read.
+	sumID    int64     // the summary subscription; 0 = not yet
+	posOK    bool      // the positions subscription is up
+	cash     float64   // last USD cash the summary pushed
+	cashAt   time.Time // when it was pushed
 	hasCash  bool
+	pos      map[string]Position // by symbol, type and currency; pushed on change
 	placedID int64
 	placed   int64 // permId of the order just placed
 }
@@ -281,36 +289,84 @@ func (g *Gateway) Account(ctx context.Context) (Account, error) {
 func (g *Gateway) account1(ctx context.Context) (Account, error) {
 	g.req.Lock()
 	defer g.req.Unlock()
-	rid, err := g.begin()
-	if err != nil {
-		return Account{}, err
-	}
-	g.mu.Lock()
-	g.account, g.hasCash = Account{}, false
-	g.mu.Unlock()
-	done := g.arm(rid)
-	g.c.ReqAccountSummary(rid, "All", "$LEDGER:USD")
-	err = g.wait(ctx, done)
-	g.c.CancelAccountSummary(rid)
-	if err != nil {
-		return Account{}, err
-	}
-	if _, err := g.begin(); err != nil {
-		return Account{}, err
-	}
-	done = g.arm(-3)
-	g.c.ReqPositions()
-	err = g.wait(ctx, done)
-	g.c.CancelPositions()
-	if err != nil {
+	if err := g.subscribe(ctx); err != nil {
 		return Account{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.dead {
+		return Account{}, errDead
+	}
+	return g.snapshot()
+}
+
+// subscribe opens the session's account subscriptions once. The caller holds g.req.
+func (g *Gateway) subscribe(ctx context.Context) error {
+	g.mu.Lock()
+	sum, pos := g.sumID != 0, g.posOK
+	g.mu.Unlock()
+	if !sum {
+		rid, err := g.begin()
+		if err != nil {
+			return err
+		}
+		g.mu.Lock()
+		g.sumID, g.hasCash = rid, false
+		g.mu.Unlock()
+		done := g.arm(rid)
+		g.c.ReqAccountSummary(rid, "All", "$LEDGER:USD")
+		if err := g.wait(ctx, done); err != nil {
+			g.mu.Lock()
+			g.sumID = 0
+			g.mu.Unlock()
+			return err
+		}
+	}
+	if !pos {
+		if _, err := g.begin(); err != nil {
+			return err
+		}
+		g.mu.Lock()
+		g.pos = map[string]Position{}
+		g.mu.Unlock()
+		done := g.arm(-3)
+		g.c.ReqPositions()
+		if err := g.wait(ctx, done); err != nil {
+			return err
+		}
+		g.mu.Lock()
+		g.posOK = true
+		g.mu.Unlock()
+	}
+	return nil
+}
+
+// snapshot is the account as the subscriptions last reported it. The summary
+// refreshes only every few minutes, so USD buys filled since its last push
+// are taken off the cash here: a fill can never make room for a second buy.
+// Sells' proceeds wait for the next push. The caller holds g.mu.
+func (g *Gateway) snapshot() (Account, error) {
 	if !g.hasCash {
 		return Account{}, errors.New("no USD cash balance reported")
 	}
-	return g.account, nil
+	a := Account{USDCash: g.cash}
+	for _, x := range g.execs {
+		if x.Side == "BOT" && x.Currency == "USD" && x.At.After(g.cashAt) {
+			a.USDCash -= x.Shares * x.Price
+			if x.FeeCurrency == "USD" {
+				a.USDCash -= x.Fee
+			}
+		}
+	}
+	keys := make([]string, 0, len(g.pos))
+	for k := range g.pos {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		a.Positions = append(a.Positions, g.pos[k])
+	}
+	return a, nil
 }
 
 // ---- callbacks ----
@@ -464,11 +520,11 @@ func (g *Gateway) CommissionAndFeesReport(r ibapi.CommissionAndFeesReport) {
 func (g *Gateway) AccountSummary(rid int64, _, tag, value, currency string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if rid != g.waiting || tag != "$LEDGER-CashBalance" || currency != "USD" {
+	if rid == 0 || rid != g.sumID || tag != "$LEDGER-CashBalance" || currency != "USD" {
 		return
 	}
 	if v, err := strconv.ParseFloat(value, 64); err == nil {
-		g.account.USDCash, g.hasCash = v, true
+		g.cash, g.cashAt, g.hasCash = v, time.Now(), true
 	}
 }
 
@@ -479,7 +535,15 @@ func (g *Gateway) AccountSummaryEnd(rid int64) { g.finish(rid, nil) }
 func (g *Gateway) Position(_ string, c *ibapi.Contract, qty ibapi.Decimal, _ float64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.account.Positions = append(g.account.Positions, Position{Symbol: c.Symbol, SecType: c.SecType, Currency: c.Currency, Qty: number(qty)})
+	if g.pos == nil {
+		g.pos = map[string]Position{}
+	}
+	k := c.Symbol + "|" + c.SecType + "|" + c.Currency
+	if q := number(qty); q != 0 {
+		g.pos[k] = Position{Symbol: c.Symbol, SecType: c.SecType, Currency: c.Currency, Qty: q}
+	} else {
+		delete(g.pos, k)
+	}
 }
 
 // PositionEnd implements ibapi.EWrapper.

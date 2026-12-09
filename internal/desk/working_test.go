@@ -3,6 +3,7 @@ package desk
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -32,10 +33,10 @@ func TestWorkingOrderReservesCashAndBlocksItsSymbol(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := state(t, h)
-	if len(st.Working) != 1 || st.Working[0].ID != s.ID || st.Working[0].OrderID != "42" || st.Working[0].Limit != 51.5 {
+	if len(st.Working) != 1 || st.Working[0].ID != s.ID || st.Working[0].OrderID != "42" || st.Working[0].Limit != 50.5 {
 		t.Fatalf("working = %+v", st.Working)
 	}
-	if st.Reserved() != 5*51.5 {
+	if st.Reserved() != 5*50.5 {
 		t.Fatalf("reserved = %v", st.Reserved())
 	}
 	again, v, err := h.d.Propose(context.Background(), "c2", ProposeRequest{Rationale: testWhy, Symbol: "XIU.TO", Side: "buy", Qty: 1, Source: "claude-code"})
@@ -53,7 +54,7 @@ func TestExecutionsMatchByOrderRefOnceUntilFilled(t *testing.T) {
 	}
 	part := Execution{ID: "a.01.01", OrderRef: s.ID, Symbol: "XIU.TO", Side: "buy", Qty: 2, Price: 50.1, Fee: 1, At: *h.now}
 	reconcile(t, h, 1, part, part)
-	if st := state(t, h); len(st.Working) != 1 || st.Working[0].Filled != 2 || st.Reserved() != 3*51.5 {
+	if st := state(t, h); len(st.Working) != 1 || st.Working[0].Filled != 2 || st.Reserved() != 3*50.5 {
 		t.Fatalf("after a partial fill: %+v", st.Working)
 	}
 	// No order reference: the permanent id still identifies it.
@@ -132,9 +133,9 @@ func TestRealBuyMustFitTheCashAtItsLimit(t *testing.T) {
 	h.d.Cfg.InitialCash = 10000
 	f := &fakeAsync{}
 	h.d.Broker = f
-	s := h.proposeBuy(t, 5) // 250 at the quote, 257.50 at the limit
+	s := h.proposeBuy(t, 5) // 250 at the quote, 252.50 at the limit (1% through)
 	if _, err := h.d.J.Append(context.Background(), portfolio.KindFill, "", portfolio.Fill{
-		Book: portfolio.Strategy, Symbol: "ZAG.TO", Side: "buy", Qty: 1, Price: 9745}); err != nil {
+		Book: portfolio.Strategy, Symbol: "ZAG.TO", Side: "buy", Qty: 1, Price: 9748}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.d.Approve(context.Background(), s.ID, s.Hash, pass, who); err == nil || len(f.orders) != 0 {
@@ -187,5 +188,25 @@ func TestBrokerPaperSizesFromTheAccountAndStopsOnMismatch(t *testing.T) {
 	acct.snap.Held = map[string]int{"XIU.TO": 2}
 	if _, _, err := h.d.SizingBook(context.Background(), "c"); err == nil || len(kinds(t, h, KindMismatch)) != 1 {
 		t.Fatalf("holdings the journal does not know: %v", err)
+	}
+}
+
+// IBKR cancels a limit ~3% through the market: a real order goes at most 1%
+// through the current quote, and never past the band Thorn approved.
+func TestOrderLimitStaysCloseToTheMarket(t *testing.T) {
+	for _, c := range []struct {
+		side             string
+		quote, ref, band float64
+		want             float64
+	}{
+		{"buy", 91.15, 91.175, 0.03, 92.06},  // the 2026-12-09 IEF order: 1% over the quote, not 3%
+		{"sell", 91.15, 91.175, 0.03, 90.24}, // 1% under
+		{"buy", 92.5, 91.0, 0.02, 92.82},     // capped by Thorn's band around the reference
+		{"sell", 89.5, 91.0, 0.02, 89.18},
+		{"buy", 50, 50, 0.005, 50.25}, // a band tighter than 1% wins
+	} {
+		if got := orderLimit(c.side, c.quote, c.ref, c.band); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("%s quote %.2f ref %.2f band %.3f: limit %.2f, want %.2f", c.side, c.quote, c.ref, c.band, got, c.want)
+		}
 	}
 }

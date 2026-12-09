@@ -3,6 +3,7 @@ package ibkr
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -60,15 +61,52 @@ func TestCallbacksResolveTheirRequest(t *testing.T) {
 	if err, done := result(g); !done || err != nil || g.placed != 9001 {
 		t.Fatalf("done=%v err=%v perm=%d", done, err, g.placed)
 	}
+	g.sumID = 7
 	g.AccountSummary(7, "", "$LEDGER-CashBalance", "10", "CAD")
 	g.AccountSummary(7, "", "BuyingPower", "30", "USD")
 	g.AccountSummary(8, "", "$LEDGER-CashBalance", "20", "USD")
 	if g.hasCash {
-		t.Fatal("only this request's USD ledger cash counts")
+		t.Fatal("only the subscription's USD ledger cash counts")
 	}
 	g.AccountSummary(7, "", "$LEDGER-CashBalance", "9260.5", "USD")
-	if !g.hasCash || g.account.USDCash != 9260.5 {
-		t.Fatalf("%+v", g.account)
+	if !g.hasCash || g.cash != 9260.5 {
+		t.Fatalf("cash %v", g.cash)
+	}
+}
+
+func stk(sym string) *ibapi.Contract {
+	return &ibapi.Contract{Symbol: sym, SecType: "STK", Currency: "USD"}
+}
+
+// The subscription stays open: pushes replace, a closed position goes, and
+// buys filled after the last cash push come off the cash at once.
+func TestHeldSubscriptionSnapshot(t *testing.T) {
+	g := idle()
+	g.execs = map[string]*Execution{}
+	g.sumID = 7
+	g.AccountSummary(7, "", "$LEDGER-CashBalance", "10000", "USD")
+	g.Position("DU1", stk("IVV"), ibapi.StringToDecimal("2"), 0)
+	g.Position("DU1", stk("IEF"), ibapi.StringToDecimal("54"), 0)
+	g.Position("DU1", stk("IVV"), ibapi.StringToDecimal("0"), 0) // sold
+	g.cashAt = time.Now().Add(-time.Hour)                        // the last push, an hour ago
+	before := g.cashAt.Add(-time.Minute)
+	g.execs["old"] = &Execution{Side: "BOT", Currency: "USD", Shares: 1, Price: 700, At: before}
+	g.execs["buy"] = &Execution{Side: "BOT", Currency: "USD", Shares: 54, Price: 91.2, At: time.Now().Add(-30 * time.Minute), Fee: 1, FeeCurrency: "USD"}
+	g.execs["sell"] = &Execution{Side: "SLD", Currency: "USD", Shares: 1, Price: 700, At: g.cashAt.Add(time.Second)}
+	a, err := g.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := 10000 - 54*91.2 - 1; math.Abs(a.USDCash-want) > 1e-6 {
+		t.Errorf("cash %.2f, want %.2f", a.USDCash, want)
+	}
+	if len(a.Positions) != 1 || a.Positions[0].Symbol != "IEF" || a.Positions[0].Qty != 54 {
+		t.Errorf("positions %+v", a.Positions)
+	}
+	// A later push already includes the buy.
+	g.AccountSummary(7, "", "$LEDGER-CashBalance", "5074.2", "USD")
+	if a, _ = g.snapshot(); a.USDCash != 5074.2 {
+		t.Errorf("after the push: %.2f", a.USDCash)
 	}
 }
 
