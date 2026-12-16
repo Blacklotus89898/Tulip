@@ -167,7 +167,7 @@ inventory). Original list:
   (US market hours, 20 min).
 - Mind the worker disk (~82% full): one image, no old tags.
 
-## Step 7: run it
+## Step 7: run it — running since 2026-12-08
 - Precondition: AGENTS.md says agents never extend auto-execute beyond paper
   mode. `broker-paper` sends real orders to an IBKR *paper* account, so ADR 0005
   must state in writing that this counts as paper mode, and AGENTS.md must name
