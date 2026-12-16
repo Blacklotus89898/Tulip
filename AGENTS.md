@@ -5,7 +5,7 @@ Guide for any coding agent (Claude Code, Codex, Cursor, Copilot, Gemini…) and 
 ## What this is
 
 Human-approved trading agent. **Claude proposes; Thorn disposes; the journal remembers.**
-The loop observes markets, asks Claude for proposals, gates them through Thorn (deterministic
+The loop observes markets, lets the rules propose, gates them through Thorn (deterministic
 risk rules) and pages a suggestion to the operator's phone. Nothing executes without the
 operator's approval (paper training mode is the one, operator-set exception — ADR 0005; it covers
 `paper` and `broker-paper`, an IBKR *paper* account, never a live one).
@@ -29,14 +29,15 @@ CI: `.github/workflows/ci.yaml` (vet/build/test); `build-image.yaml` publishes
 ## Layout
 
 ```
-main.go              entrypoint, flags, lifecycle, Anthropic client (proposals in, never out to brokers)
-tools.go, copilot.go, backtest.go   MCP tool table, Questrade co-pilot, backtest CLI
+main.go              entrypoint, flags, lifecycle, desks
+tools.go, copilot.go, ibkr.go, backtest.go   MCP tool table, Questrade co-pilot, IBKR desk, backtest CLI
 internal/loop        wake → observe → think → gate → suggest
 internal/thorn       the deterministic risk gate
 internal/approval    approve page + passphrase check
 internal/desk        suggest → approve (paper) / reconcile (co-pilot); one desk per exchange
 internal/broker      broker interface + paper fills
 internal/questrade   READ-ONLY Questrade client
+internal/ibkr        orders on an IBKR PAPER account through IB Gateway (ADR 0006)
 internal/calendar    exchange calendars (TSX, NYSE)
 internal/marketdata  quotes/candles
 internal/strategy    allocators + shared Rebalance
@@ -51,8 +52,8 @@ docs/adr/, docs/backtests/
 
 ## Non-negotiables (money-touching code)
 
-- **The model never touches a broker.** The Anthropic client returns proposals only; only the desk,
-  after Thorn and human approval, calls the broker interface.
+- **The model never touches a broker.** There is no Anthropic client in the service: Claude reviews
+  and proposes through MCP (ADR 0002, session mode). Only the desk, after Thorn and human approval, calls the broker interface.
 - **Thorn is plain, tested Go.** Never loosen a Thorn check, cap or the kill switch as a side
   effect of another change; any change to a limit needs its own PR and tests.
 - **Agents never approve.** Do not call `/approve/…` or `/killswitch`, read approval secrets or
@@ -61,7 +62,7 @@ docs/adr/, docs/backtests/
   never a live account, and never point the Gateway at a live login.
 - **Questrade is read-only** here; refresh tokens are single-use — never use them outside Tulip.
 - The journal is append-only. No UPDATE/DELETE of history.
-- Public repo: secrets (`ANTHROPIC_API_KEY`, broker keys) exist only as SealedSecrets in Homelab.
+- Public repo: secrets (API token, broker logins) exist only as SealedSecrets in Homelab.
 - Strategy changes must be justified by a reproducible backtest committed under `docs/backtests/`.
 
 ## Adding a feature

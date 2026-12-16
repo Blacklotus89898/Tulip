@@ -1,6 +1,6 @@
 # ADR 0006: An IBKR desk for US-listed ETFs, beside the Questrade co-pilot
 
-**Status:** Accepted (2026-12-07, operator). Proposed 2026-11-14; the spike, the broker code and the Gateway sidecar (steps 1–6) are done. Step 7 (orders through the paper Gateway) waits for the ADR 0005 / AGENTS.md wording.
+**Status:** Accepted (2026-12-07, operator). Proposed 2026-11-14; the spike, the broker code and the Gateway sidecar (steps 1–6) are done. Step 7 (orders through the paper Gateway) has run since 2026-12-08, after the ADR 0005 amendment.
 **Builds on:** [ADR 0001 §4](0001-architecture.md) (the broker interface), [ADR 0003](0003-questrade-copilot.md) (reconciliation, token custody), [ADR 0004](0004-shadow-books-promotion.md) (books, scorecard), [ADR 0005](0005-paper-training-autoexecute.md) (paper auto-execute)
 **Does not supersede:** ADR 0003. The TSX co-pilot stays as it is.
 

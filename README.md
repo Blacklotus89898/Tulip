@@ -18,8 +18,9 @@ money-touching service. Sibling to [Petal](https://github.com/Blacklotus89898/Pe
 (the platform's pipeline orchestrator): Petal builds, Tulip trades.
 
 Autonomous in observation and judgment, human in execution: Tulip runs the
-loop itself (watch markets → ask Claude → gate proposals), but **no order
-moves without a thumbs-up** delivered to your phone.
+loop itself (watch markets → apply the rules → gate proposals), but **no order
+moves without a thumbs-up** delivered to your phone. The one exception is paper
+training, which the operator switches on for paper accounts only (ADR 0005).
 
 ## Quick start
 
@@ -41,7 +42,7 @@ flowchart TD
     J[("journal<br/>append-only SQLite")]
     L["loop<br/>wake on schedule"]
     O["observe<br/>portfolio + watchlist"]
-    R["rules + Claude<br/>targets and proposals"]
+    R["rules<br/>targets and proposals"]
     TH{{"Thorn<br/>allowlist, caps, loss limit,<br/>confidence floor, kill switch"}}
     S["suggestion<br/>pending, 30-min TTL"]
     X["execute<br/>broker interface"]
@@ -57,11 +58,14 @@ flowchart TD
   S --> J
   X --> J
   M -.->|reads| J
-  CC -.->|MCP| M
+  CC -.->|MCP: review, propose| M
 ```
 
-The model **never** touches a broker: Claude returns proposals, Thorn (plain
-Go) enforces the risk rules, a human approves, the broker interface executes.
+The model **never** touches a broker: the rules (or Claude Code, through MCP)
+propose, Thorn (plain Go) enforces the risk rules, a human approves, the broker
+interface executes. The service itself makes no model calls and holds no
+Anthropic key: Claude reviews from the operator's Claude Code session (ADR 0002,
+"session mode"). The loop keeps an unused `Reviewer` hook for an in-service one.
 Full reasoning in [ADR 0001](docs/adr/0001-architecture.md).
 
 ## Operating it (v1, paper)
@@ -96,11 +100,20 @@ Full reasoning in [ADR 0001](docs/adr/0001-architecture.md).
 - **US desk** (ADR 0006, off by default): `TULIP_US=on` adds a second desk for
   US-listed ETFs (IVV, EFA, safe IEF; trend-filter-200; benchmark IVV; NYSE
   calendar) with its own journal (`data/tulip-us.db`), pages under `/us/` and
-  a `desk` argument on every MCP tool. It is paper only, on synthetic fills
-  until the IBKR broker lands. Knobs: `TULIP_US_AUTOEXECUTE=paper`,
+  a `desk` argument on every MCP tool. Paper only, in one of two modes:
+  `TULIP_US_MODE=paper` (default, synthetic fills) or `broker-paper`, which
+  places the orders on an IBKR **paper** account through an IB Gateway on
+  `127.0.0.1:$TULIP_US_IBKR_PORT` (default 4002) and keeps its own journal
+  (`data/tulip-us-ibkr.db`). The homelab has run `broker-paper` since
+  2026-12-08. Knobs: `TULIP_US_AUTOEXECUTE=paper`,
   `TULIP_US_SYMBOLS`, `TULIP_US_STRATEGY`, `TULIP_US_BENCHMARK`, `TULIP_US_SHADOW`,
   `TULIP_US_DB`, `TULIP_US_THORN_*` (same names as `TULIP_THORN_*`). The MCP
   `kill_switch_arm` arms every desk.
+- **Service settings** (env): `TULIP_API_TOKEN` (bearer token for `/mcp`;
+  unset = 503), `TULIP_NTFY_URL` and `TULIP_NTFY_TOPIC` (default
+  `tulip-approvals`), `TULIP_PUBLIC_URL` (base of the links in notifications).
+  Flags: `-addr` (`:8080`), `-db` (`data/tulip.db`), `-mode`, `-symbols`,
+  `-strategy`; `go run . backtest -h` lists the backtest's own.
 - **Set the passphrase** (once, on your own machine — only the hash goes in
   the cluster):
   ```bash
@@ -186,25 +199,35 @@ Questrade's API is **read-only for retail clients**, so Tulip never trades:
 |---|---|---|
 | **v1** | `PaperBroker` — synthetic fills at quote + slippage | none; proves the loop and calibrates Claude on paper |
 | **v2** | Questrade **co-pilot** — read-only API, the operator places every order (ADR 0003; the practice stage no longer exists) | real, capped by Thorn and by you |
+| **US desk** | IBKR **paper** account — Tulip places the orders through the API (ADR 0006) | none; proves real order handling |
 | **v3** | automatic execution — needs a broker whose API allows retail orders | real |
 | **v4?** | autonomy inside Thorn's limits | only if the journal earns it over months |
 
 (Canada constraints baked in: no Alpaca live, no Wealthsimple API — see ADR 0001.)
 
-## Layout (as it lands)
+## Layout
 
 ```
-main.go                 # entrypoint: flags, lifecycle
+main.go                 # entrypoint: flags, lifecycle, desks
+tools.go                # the MCP tool table
+copilot.go, ibkr.go     # wiring for the Questrade co-pilot and the IBKR desk
+backtest.go             # the backtest command
 internal/loop/          # the autonomy: wake → observe → think → gate → suggest
-internal/brain/         # Anthropic API client; proposals in, never out to brokers
+internal/strategy/      # allocators and the shared Rebalance
+internal/backtest/      # backtester
 internal/thorn/         # the deterministic risk gate
 internal/broker/        # paper fills
 internal/questrade/     # read-only Questrade client (accounts, balances, positions, executions)
+internal/ibkr/          # orders and reconciliation on an IBKR paper account, through IB Gateway
+internal/approval/      # passphrase check and attempt limits
+internal/calendar/      # exchange calendars (TSX, NYSE)
+internal/portfolio/, internal/shadow/   # positions; shadow books (ADR 0004)
 internal/desk/          # suggest → approve (paper) / reconcile (co-pilot)
 internal/marketdata/    # interface: free quotes/candles today, subscriptions later
 internal/journal/       # append-only SQLite registry (the product)
 internal/notify/        # ntfy suggestion pages with action buttons
 internal/mcp/           # supervision surface (streamable HTTP)
+internal/web/           # approval, kill switch, scorecard and charts pages
 docs/adr/               # decision log — read 0001 before the code
 ```
 
@@ -212,13 +235,15 @@ docs/adr/               # decision log — read 0001 before the code
 
 Built and operated through the Homelab platform golden path: GitHub Actions
 → `ghcr.io/blacklotus89898/tulip:<sha>` → Backstage scaffolder PR → ArgoCD →
-`https://tulip.lab.home`. Secrets (`ANTHROPIC_API_KEY`, broker keys) live only
+`https://tulip.lab.home`. Secrets (API token, passphrase hash, broker logins) live only
 as SealedSecrets in the Homelab repo — nothing secret-shaped ever lands in
 this public repo.
 
 Pages on `https://tulip.lab.home` (LAN only): `/` redirects to
 [`/charts`](https://tulip.lab.home/charts); [`/scorecard`](https://tulip.lab.home/scorecard);
-`/approve/{id}` and `/killswitch` (operator only, passphrase-gated); `/health`.
+`/approve/{id}` and `/killswitch` (operator only, passphrase-gated); `/health`;
+`/metrics`; `/charts.json` (the data behind the charts). The US desk has the same
+pages under `/us/`.
 `POST /mcp` needs the MCP bearer token.
 
 ## License
