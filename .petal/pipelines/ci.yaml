@@ -6,7 +6,7 @@ description: vet, build, test and the backtest Go-version guard
 
 steps:
   - name: check
-    image: golang:1.26-alpine # = go.mod's go line; the guard below enforces it
+    image: golang:1.27-alpine # = go.mod's go line; the guard below enforces it
     timeout: 15m
     run: |
       set -e

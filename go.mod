@@ -1,6 +1,6 @@
 module github.com/Blacklotus89898/Tulip
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/scmhub/ibapi v0.10.50

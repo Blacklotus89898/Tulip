@@ -17,7 +17,7 @@ params:
 
 steps:
   - name: build
-    image: golang:1.26-alpine # = Dockerfile's builder; go.mod says go 1.26
+    image: golang:1.27-alpine # = Dockerfile's builder; go.mod says go 1.27
     needs: []
     timeout: 15m
     run: |
@@ -35,7 +35,7 @@ steps:
       mkdir -p reports
 
   - name: compare-4etf
-    image: golang:1.26-alpine # has CA certs for the Yahoo fetch
+    image: golang:1.27-alpine # has CA certs for the Yahoo fetch
     needs: [build]
     timeout: 10m
     # pipefail: without it `| tee` reports tee's exit and a failed fetch "passes".
@@ -55,7 +55,7 @@ steps:
       retry compare
 
   - name: compare-xiu-xbb
-    image: golang:1.26-alpine
+    image: golang:1.27-alpine
     needs: [build]
     timeout: 10m
     # The 25-year universe: the only one that saw 2008 (docs/backtests).

@@ -3,7 +3,7 @@
 [![CI](https://github.com/Blacklotus89898/Tulip/actions/workflows/ci.yaml/badge.svg)](https://github.com/Blacklotus89898/Tulip/actions/workflows/ci.yaml)
 [![image](https://github.com/Blacklotus89898/Tulip/actions/workflows/build-image.yaml/badge.svg)](https://github.com/Blacklotus89898/Tulip/actions/workflows/build-image.yaml)
 [![release](https://img.shields.io/github/v/release/Blacklotus89898/Tulip)](https://github.com/Blacklotus89898/Tulip/releases)
-[![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8?logo=go)](go.mod)
+[![Go 1.27](https://img.shields.io/badge/go-1.27-00ADD8?logo=go)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > **Not financial advice.** A personal project, run on paper accounts by default; any
