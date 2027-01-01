@@ -3,7 +3,7 @@ module github.com/Blacklotus89898/Tulip
 go 1.27.0
 
 require (
-	github.com/scmhub/ibapi v0.10.50
+	github.com/scmhub/ibapi v0.10.53
 	modernc.org/sqlite v1.64.0
 )
 
